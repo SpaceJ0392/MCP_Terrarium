@@ -1,0 +1,21 @@
+[project]
+name = "server"
+version = "0.1.0"
+description = "Terrarium MCP 서버"
+readme = "README.md"
+authors = [
+    { name = "cosmosJ", email = "jwj0392@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=4.2.6",
+    "httpx>=0.29.0",
+    "pyjwt[crypto]>=2.15.1",
+]
+
+[project.scripts]
+server = "server.main:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
