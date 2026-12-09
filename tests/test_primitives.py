@@ -3,7 +3,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from mcp_types import TextResourceContents
 
-from server.core.context import TenantContext, use_tenant_context
+from server.core.context import TenantContext
 from server.server import build_mcp_server
 
 
@@ -22,18 +22,26 @@ async def test_tools_registration_and_execution() -> None:
         assert not result.is_error
 
 
-async def test_permission_denied_for_unauthorized_tenant() -> None:
+async def test_permission_denied_for_unauthorized_tenant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """권한 테스트"""
 
     mcp = build_mcp_server()
     restricted_tenant = TenantContext(
         tenant_id="t_9999", user_id="guest", permissions=frozenset({"none"})
     )
+    # get_tenant_context를 참조하는 모듈의 심볼을 테스트 동안만 교체
+    monkeypatch.setattr(
+        "server.core.middleware.get_tenant_context", lambda: restricted_tenant
+    )
+    monkeypatch.setattr(
+        "server.core.decorator.get_tenant_context", lambda: restricted_tenant
+    )
 
-    with use_tenant_context(restricted_tenant):
-        async with Client(mcp) as client:
-            with pytest.raises(ToolError, match="권한"):
-                await client.call_tool("")
+    async with Client(mcp) as client:
+        with pytest.raises(ToolError, match="권한"):
+            await client.call_tool("")
 
 
 async def test_get_agent_md() -> None:

@@ -12,6 +12,7 @@ from server import primitives
 from server.core.config import Settings, get_settings
 from server.core.decorator import register_primitives
 from server.core.lifespans import app_lifespan
+from server.core.middware import PermissionFilterMiddleware
 
 logger = logging.getLogger("mcp_terrarium.server")
 
@@ -49,5 +50,7 @@ def build_mcp_server(settings: Settings | None = None) -> FastMCP:
         auth=_build_auth_provider(config),
         lifespan=app_lifespan,
     )
-    register_primitives(mcp, primitives)
+
+    # 수집된 권한 맵 기반으로 list_tools / list_resources / list_prompts 시야 필터링
+    mcp.add_middleware(PermissionFilterMiddleware(register_primitives(mcp, primitives)))
     return mcp
