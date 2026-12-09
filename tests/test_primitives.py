@@ -1,6 +1,7 @@
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from mcp_types import TextResourceContents
 
 from server.core.context import TenantContext, use_tenant_context
 from server.server import build_mcp_server
@@ -33,3 +34,20 @@ async def test_permission_denied_for_unauthorized_tenant() -> None:
         async with Client(mcp) as client:
             with pytest.raises(ToolError, match="권한"):
                 await client.call_tool("")
+
+
+async def test_get_agent_md() -> None:
+    """Agent.md 파일 Import 테스트"""
+    mcp = build_mcp_server()
+
+    async with Client(mcp) as client:
+        # 등록된 리소스 목록(resources/list) 확인
+        resources = await client.list_resources()
+        uris = {str(r.uri) for r in resources}
+        assert "terrarium://rules/agents" in uris
+
+        # 리소스 본문 읽기(resources/read)
+        result = await client.read_resource("terrarium://rules/agents")
+        assert len(result) == 1
+        assert isinstance(result[0], TextResourceContents)
+        assert "AGENTS.md" in result[0].text

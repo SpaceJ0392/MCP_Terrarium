@@ -3,7 +3,7 @@
 """
 
 from server.core.decorator import tool
-from server.services.utility.time_service import get_current_time
+from server.services.utility.time import get_current_time
 
 
 @tool()

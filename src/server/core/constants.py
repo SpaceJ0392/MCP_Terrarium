@@ -14,3 +14,6 @@ HEADER_AUTHORIZATION: Final[str] = "Authorization"
 # 개발용 테넌트 ID
 DEV_DEFAULT_TENANT_ID: Final[str] = "dev_tenant"
 DEV_DEFAULT_USER_ID: Final[str] = "dev_user"
+
+# 루트 디렉터리 탐색을 위한 지정 폴더
+ROOT_TARGET_FILE: Final[str] = "pyproject.toml"
