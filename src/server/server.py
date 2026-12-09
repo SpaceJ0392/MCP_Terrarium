@@ -3,61 +3,51 @@
 """
 
 import logging
-from contextlib import asynccontextmanager
 
-import httpx
 from fastmcp import FastMCP
+from fastmcp.server.auth import JWTVerifier, RemoteAuthProvider
+from pydantic import AnyHttpUrl
 
-from server import prompts, resources, services, tools
+from server import primitives
 from server.core.config import Settings, get_settings
-from server.core.constants import HEADER_AUTHORIZATION, HEADER_TENANT_ID
-from server.core.container import InjectionContainer, scan_packages
-from server.core.context import get_current_tenant_or_none
+from server.core.decorator import register_primitives
+from server.core.lifespans import app_lifespan
 
 logger = logging.getLogger("mcp_terrarium.server")
 
 
-async def _inject_tenant_headers(request: httpx.Request) -> None:
-    """API 호출 직전 현재 요청의 테넌트/인증 헤더를 자동 주입"""
-    if (context := get_current_tenant_or_none()) is None:
-        return
+def _build_auth_provider(config: Settings) -> RemoteAuthProvider | None:
+    """http 전송 모드일 때, FastMCP 내장 JWKS 검증기 + RFC 9728 메타데이터 자동 구성"""
+    if (
+        config.mcp_transport != "http"
+        or not config.resolved_jwks_url
+        or not config.oauth_issuer
+    ):
+        return None
 
-    request.headers[HEADER_TENANT_ID] = context.tenant_id
-    if context.access_token:
-        request.headers[HEADER_AUTHORIZATION] = f"Bearer {context.access_token}"
+    verifier = JWTVerifier(
+        jwks_uri=config.resolved_jwks_url,
+        issuer=config.oauth_issuer,
+        audience=config.resolved_audience,
+    )
+
+    return RemoteAuthProvider(
+        token_verifier=verifier,
+        authorization_servers=[AnyHttpUrl(config.oauth_issuer)],
+        base_url=AnyHttpUrl(
+            config.mcp_public_url.removesuffix("/mcp")
+        ),  # @fixme - 차후 적절한 url 배정 필요
+    )
 
 
 def build_mcp_server(settings: Settings | None = None) -> FastMCP:
     config = settings or get_settings()
-    container = InjectionContainer()
-
-    # 인프라 객체만 명시적으로 등록 (비즈니스 서비스는 @service로 자동 스캔)
-    http_backend_client = httpx.AsyncClient(
-        base_url=config.backend_base_url,
-        timeout=config.backend_timeout_sec,
-        event_hooks={
-            "request": [_inject_tenant_headers]
-        },  # request 시, 테넌트 자동 주입
-    )
-
-    container.register_instance(Settings, config)
-    container.register_instance(httpx.AsyncClient, http_backend_client)
-
-    @asynccontextmanager
-    async def lifespan(server: FastMCP):
-        logger.info("MCP Server initialized (backend=%s)", config.backend_base_url)
-        try:
-            yield
-        finally:
-            await http_backend_client.aclose()
-            logger.info("MCP Server closed")
-
     mcp = FastMCP(
-        name=config.server_name, version=config.server_version, lifespan=lifespan
+        name=config.server_name,
+        version=config.server_version,
+        instructions="",  # @fixme - 차후, string 채울 것
+        auth=_build_auth_provider(config),
+        lifespan=app_lifespan,
     )
-
-    # services와 Primitives 패키지를 자동 스캔해 의존성 그래프 전체 조립 및 바인딩
-    scan_packages(services, tools, prompts, resources)
-    container.bind_primitives(mcp)
-
+    register_primitives(mcp, primitives)
     return mcp

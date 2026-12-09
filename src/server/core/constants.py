@@ -5,9 +5,7 @@
 from typing import Final
 
 # 메타데이터 key 명
-TOOL_META_ATTR = "__mcp_tool_meta"
-RESOURCE_META_ATTR = "__mcp_resource_meta"
-PROMPT_META_ATTR = "__mcp_prompt_meta"
+SPEC_ATTR = "__mcp_primitive_spec"
 
 # 테넌트용 상수
 HEADER_TENANT_ID: Final[str] = "X-Tenant-ID"

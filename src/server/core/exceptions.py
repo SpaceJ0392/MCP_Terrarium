@@ -7,7 +7,9 @@ import time
 from collections.abc import Awaitable, Callable
 from functools import wraps
 
-logger = logging.getLogger("mcp_terrarium.tools")
+from fastmcp.exceptions import ToolError
+
+logger = logging.getLogger("mcp_terrarium.exceptions")
 
 
 class DomainPolicyError(Exception):
@@ -37,14 +39,16 @@ def tool_boundary[**P, R](
                 elapsed_ms,
                 exc,
             )
-            return f"[입력/정책 오류] {exc}"
-        except Exception:
+            raise ToolError(f"[입력/정책 오류] {exc}") from exc
+        except Exception as exc:
             elapsed_ms = (time.perf_counter() - start) * 1000
             logger.exception(
                 "tool=%s status=unhandled_error duration_ms=%.2f",
                 tool_name,
                 elapsed_ms,
             )
-            return "[시스템 오류] 도구 실행 중 내부 오류가 발생했습니다. 잠시후 다시 시도해주세요."
+            raise ToolError(
+                "[시스템 오류] 도구 실행 중 내부 오류가 발생했습니다. 잠시후 다시 시도해주세요."
+            ) from exc
 
     return wrapper
