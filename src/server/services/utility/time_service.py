@@ -5,8 +5,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from server.core.exceptions import DomainPolicyError
-
 """비즈니스 로직 담당 (MCP 프로토콜 비의존)"""
 
 
@@ -17,7 +15,7 @@ def get_current_time(timezone: str | None = None) -> str:
         try:
             now = datetime.now(ZoneInfo(timezone))
         except ZoneInfoNotFoundError as exc:
-            raise DomainPolicyError(
+            raise ValueError(
                 f"'{timezone}'은(는) 유호하지 않은 타임존입니다.  "
                 "IANA 표준 형식을 사용하세요."
             ) from exc
