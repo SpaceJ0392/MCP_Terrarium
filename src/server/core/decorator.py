@@ -3,9 +3,8 @@
 """
 
 import importlib
-import inspect
 import pkgutil
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import wraps
 from types import ModuleType
@@ -14,9 +13,9 @@ from typing import Any, Literal
 from fastmcp import FastMCP
 
 from server.core.constants import SPEC_ATTR
+from server.core.context import get_tenant_context
 from server.core.domain import PERMISSION_GUIDE, PERMISSION_PATTERN, PermissionDomain
 from server.core.exceptions import tool_boundary
-from server.core.lifespans import get_tenant_context
 
 type AsyncFunc = Callable[..., Awaitable[Any]]
 
@@ -170,48 +169,59 @@ def _infer_tenant_id(module_name: str) -> str | None:
     return None
 
 
+def _iter_leaf_modules(packages: Sequence[ModuleType]) -> Iterator[ModuleType]:
+    """패키지 하위 모든 파이썬 모듈 순차 반환"""
+    for package in packages:
+        if not hasattr(package, "__path__"):
+            yield package
+            continue
+
+        for module_info in pkgutil.walk_packages(
+            package.__path__, prefix=f"{package.__name__}."
+        ):
+            if not module_info.ispkg:
+                yield importlib.import_module(module_info.name)
+
+
+def _register_modules(
+    mcp: FastMCP, module: ModuleType, spec_map: dict[str, PrimitiveSpec]
+) -> None:
+    """단일 모듈 내, 선언된 프리미트브를 스캔해 FastMCP 및 spec_map에 등록"""
+    inferred_tenant = _infer_tenant_id(module.__name__)
+
+    for mod in list(vars(module).values()):
+        spec: PrimitiveSpec | None = getattr(mod, SPEC_ATTR, None)
+
+        if spec is None or getattr(mod, "__module__", None) != module.__name__:
+            continue
+
+        if inferred_tenant is not None and spec.tenant_id is None:
+            spec = replace(spec, tenant_id=inferred_tenant)
+            _attach_spec(mod, spec)
+
+        if spec.kind == "tool" and spec.name:
+            mcp.tool(name=spec.name, description=spec.description)(mod)
+            spec_map[f"tool:{spec.name}"] = spec
+        elif spec.kind == "resource" and spec.uri:
+            mcp.resource(
+                spec.uri,
+                name=spec.name,
+                description=spec.description,
+                mime_type=spec.mime_type,
+            )(mod)
+            spec_map[f"resource:{spec.uri}"] = spec
+        elif spec.kind == "prompt" and spec.name:
+            mcp.prompt(name=spec.name, description=spec.description)(mod)
+            spec_map[f"prompt:{spec.name}"] = spec
+
+
 def register_primitives(
     mcp: FastMCP, packages: Sequence[ModuleType]
 ) -> dict[str, PrimitiveSpec]:
     """지정 package 하위 모든 모듈을 스캔 @tool/@resource/@prompt 함수를 FastMcp에 등록"""
     spec_map: dict[str, PrimitiveSpec] = {}
 
-    for package in packages:
-        pkg = importlib.import_module(package.__name__)
-        if not hasattr(pkg, "__path__"):
-            continue
-
-        for module_info in pkgutil.walk_packages(
-            pkg.__path__, prefix=f"{pkg.__name__}."
-        ):
-            if module_info.ispkg:
-                continue
-
-            module = importlib.import_module(module_info.name)
-            inferred_tenant = _infer_tenant_id(module.__name__)
-
-            for _, obj in inspect.getmembers(module):
-                spec: PrimitiveSpec | None = getattr(obj, SPEC_ATTR, None)
-                if spec is None or getattr(obj, "__module__", None) != module.__name__:
-                    continue
-
-                if inferred_tenant is not None and spec.tenant_id is None:
-                    spec = replace(spec, tenant_id=inferred_tenant)
-                    _attach_spec(obj, spec)
-
-                if spec.kind == "tool" and spec.name:
-                    mcp.tool(name=spec.name, description=spec.description)(obj)
-                    spec_map[f"tool:{spec.name}"] = spec
-                elif spec.kind == "resource" and spec.uri:
-                    mcp.resource(
-                        spec.uri,
-                        name=spec.name,
-                        description=spec.description,
-                        mime_type=spec.mime_type,
-                    )(obj)
-                    spec_map[f"resource:{spec.uri}"] = spec
-                elif spec.kind == "prompt" and spec.name:
-                    mcp.prompt(name=spec.name, description=spec.description)(obj)
-                    spec_map[f"prompt:{spec.name}"] = spec
+    for module in _iter_leaf_modules(packages):
+        _register_modules(mcp, module, spec_map)
 
     return spec_map
