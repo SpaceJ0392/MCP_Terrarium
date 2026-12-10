@@ -37,7 +37,7 @@ def main() -> None:
         )
     else:
         logger.info("Starting %s via stdio", settings.server_name)
-        mcp.run(transport="stdio")
+        mcp.run(transport=settings.mcp_transport)
 
 
 if __name__ == "__main__":

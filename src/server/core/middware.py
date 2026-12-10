@@ -11,14 +11,15 @@ from fastmcp.tools import Tool
 from mcp import ListPromptsRequest, ListResourcesRequest
 from mcp_types import ListToolsRequest
 
+from server.core.decorator import PrimitiveSpec
 from server.core.lifespans import get_tenant_context
 
 
-class PermissionFilterMiddleware(Middleware):
-    """현재 TenantContext의 권한에 맞는 Tool, Resource, Prompt만 목록에 노출하는 미드웨어"""
+class AccessControlMiddleware(Middleware):
+    """소유 테넌트, 활성 툴셋, 기능 권한을 기준으로 모든 list_* 응답을 필터링합니다."""
 
-    def __init__(self, permission_map: dict[str, tuple[str, ...]]) -> None:
-        self._permission_map = permission_map
+    def __init__(self, spec_map: dict[str, PrimitiveSpec]) -> None:
+        self._spec_map = spec_map
 
     async def on_list_tools(
         self,
@@ -30,7 +31,8 @@ class PermissionFilterMiddleware(Middleware):
         return [
             tool
             for tool in tools
-            if tenant.has_permissions(self._permission_map.get(f"tool:{tool.name}", ()))
+            if (spec := self._spec_map.get(f"tool:{tool.name}")) is None
+            or tenant.can_access(spec)
         ]
 
     async def on_list_resources(
@@ -43,9 +45,8 @@ class PermissionFilterMiddleware(Middleware):
         return [
             res
             for res in resources
-            if tenant.has_permissions(
-                self._permission_map.get(f"resource:{res.uri}", ())
-            )
+            if (spec := self._spec_map.get(f"resource:{res.uri}")) is None
+            or tenant.can_access(spec)
         ]
 
     async def on_list_prompts(
@@ -58,7 +59,6 @@ class PermissionFilterMiddleware(Middleware):
         return [
             prompt
             for prompt in prompts
-            if tenant.has_permissions(
-                self._permission_map.get(f"prompt:{prompt.name}", ())
-            )
+            if (spec := self._spec_map.get(f"prompt:{prompt.name}")) is None
+            or tenant.can_access(spec)
         ]

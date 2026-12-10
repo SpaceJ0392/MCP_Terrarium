@@ -8,11 +8,11 @@ from fastmcp import FastMCP
 from fastmcp.server.auth import JWTVerifier, RemoteAuthProvider
 from pydantic import AnyHttpUrl
 
-from server import primitives
 from server.core.config import Settings, get_settings
 from server.core.decorator import register_primitives
 from server.core.lifespans import app_lifespan
-from server.core.middware import PermissionFilterMiddleware
+from server.core.middware import AccessControlMiddleware
+from server.primitives import prompts, resources, tools
 
 logger = logging.getLogger("mcp_terrarium.server")
 
@@ -52,5 +52,7 @@ def build_mcp_server(settings: Settings | None = None) -> FastMCP:
     )
 
     # 수집된 권한 맵 기반으로 list_tools / list_resources / list_prompts 시야 필터링
-    mcp.add_middleware(PermissionFilterMiddleware(register_primitives(mcp, primitives)))
+    mcp.add_middleware(
+        AccessControlMiddleware(register_primitives(mcp, [tools, resources, prompts]))
+    )
     return mcp
