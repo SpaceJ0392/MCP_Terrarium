@@ -6,7 +6,7 @@ from server.core.decorator import tool
 from server.services.utility.time import get_current_time
 
 
-@tool()
+@tool(permissions=("general:read",))
 async def get_now(timezone: str | None = None) -> str:
     """
     요청한 타임존의 현재 날짜와 시각을 반환합니다. (형식: YYYY.MM.DD HH:MM:SS.fff)

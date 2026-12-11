@@ -12,9 +12,10 @@ from typing import Any, Literal
 
 from fastmcp import FastMCP
 
+from server.core._access_types import Permission, ToolsetDomain
 from server.core.constants import SPEC_ATTR
 from server.core.context import get_tenant_context
-from server.core.domain import PERMISSION_GUIDE, PERMISSION_PATTERN, PermissionDomain
+from server.core.domain import ALLOWED_PERMISSIONS, ALLOWED_TOOLSETS
 from server.core.exceptions import tool_boundary
 
 type AsyncFunc = Callable[..., Awaitable[Any]]
@@ -23,32 +24,25 @@ type AsyncFunc = Callable[..., Awaitable[Any]]
 @dataclass(frozen=True)
 class PrimitiveSpec:
     kind: Literal["tool", "resource", "prompt"]
-    permissions: tuple[str, ...] = ()
+    permissions: tuple[Permission, ...] = ()
     name: str | None = None
     description: str | None = None
     uri: str | None = None
     mime_type: str | None = None
-    toolset: str = "default"
+    toolset: ToolsetDomain = "default"
     tenant_id: str | None = None
 
     def __post_init__(self) -> None:
-        allowed_domains = {d.value for d in PermissionDomain}
-
+        # 권한 검증
         for perm in self.permissions:
-            if not PERMISSION_PATTERN.match(perm):
+            if perm not in ALLOWED_PERMISSIONS:
                 raise ValueError(
-                    f"잘못된 권한 형식입니다: {perm}. "
-                    f"'{PERMISSION_GUIDE}' 형식을 따라야 합니다."
-                )
-            domain = perm.split(":", 1)[0]
-            if domain not in allowed_domains:
-                raise ValueError(
-                    f"등록되지 않은 권한 도메인입니다: '{domain}'. "
-                    f"(허용 도메인 : {', '.join(sorted(allowed_domains))})"
+                    f"잘못된 권한입니다: {perm}. "
+                    f"(허용 목록 : {', '.join(sorted(ALLOWED_PERMISSIONS))})"
                 )
 
-        if self.kind == "tool" and (not self.toolset or not self.toolset.strip()):
-            raise ValueError("Tool의 toolset은 비어있을 수 없습니다.")
+        if self.kind == "tool" and self.toolset not in ALLOWED_TOOLSETS:
+            raise ValueError(f"등록되지 않은 Toolset입니다: '{self.toolset}'")
 
         if self.kind == "resource" and (not self.uri or not self.uri.strip()):
             raise ValueError("Resource는 반드시 유효한 uri를 지정해야 합니다.")
@@ -74,8 +68,8 @@ def tool(
     *,
     name: str | None = None,
     description: str | None = None,
-    permissions: tuple[str, ...] = (),
-    toolset: str = "default",
+    permissions: tuple[Permission, ...] = (),
+    toolset: ToolsetDomain = "default",
 ) -> Callable[[AsyncFunc], AsyncFunc]:
     def decorator(func: AsyncFunc) -> AsyncFunc:
         inner = _guard_access(func)
@@ -104,7 +98,7 @@ def resource(
     name: str | None = None,
     description: str | None = None,
     mime_type: str | None = None,
-    permissions: tuple[str, ...] = (),
+    permissions: tuple[Permission, ...] = (),
 ) -> Callable[[AsyncFunc], AsyncFunc]:
     def decorator(func: AsyncFunc) -> AsyncFunc:
         guarded = _guard_access(func)
@@ -132,7 +126,7 @@ def prompt(
     *,
     name: str | None = None,
     description: str | None = None,
-    permissions: tuple[str, ...] = (),
+    permissions: tuple[Permission, ...] = (),
 ) -> Callable[[AsyncFunc], AsyncFunc]:
     def decorator(func: AsyncFunc) -> AsyncFunc:
         guarded = _guard_access(func)

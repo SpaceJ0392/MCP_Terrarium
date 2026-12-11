@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 server = "server.main:main"
+gen_access = "server.scripts.gen_access_types:main"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
