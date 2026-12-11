@@ -4,10 +4,16 @@
 
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from server.core.constants import GEN_TOOL_PATH, SANDBOX_PATH, TOOL_REGISTRY_DB_PATH
+from server.services.utility.file import get_project_root
+
+ROOT = get_project_root()
 
 
 def _get_package_version() -> str:
@@ -45,6 +51,11 @@ class Settings(BaseSettings):
     backend_base_url: str = "http://127.0.0.1:8080"
     backend_timeout_sec: float = 10.0
     backend_api_key: SecretStr | None = None
+
+    # sandbox / tool registry / tool path 연동
+    tool_db_path: Path = ROOT / TOOL_REGISTRY_DB_PATH
+    sandbox_path: Path = ROOT / SANDBOX_PATH
+    gen_tool_path: Path = ROOT / GEN_TOOL_PATH
 
     @property
     def resolved_jwks_url(self) -> str | None:

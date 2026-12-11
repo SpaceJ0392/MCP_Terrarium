@@ -8,9 +8,11 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "aiosqlite>=0.22.1",
     "fastmcp>=4.2.6",
     "httpx>=0.29.0",
     "pyjwt[crypto]>=2.15.1",
+    "sqlalchemy[asyncio]>=2.1.10",
     "tzdata>=2026.6",
 ]
 

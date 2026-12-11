@@ -11,3 +11,8 @@ wheels/
 
 .env
 .env.*
+
+# sql file (-wal 임시 파일 포함)
+data/*.db
+data/*.db-wal
+data/*.db-shm

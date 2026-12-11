@@ -9,8 +9,8 @@ from fastmcp.server.auth import JWTVerifier, RemoteAuthProvider
 from pydantic import AnyHttpUrl
 
 from server.core.config import Settings, get_settings
-from server.core.decorator import register_primitives
-from server.core.lifespans import app_lifespan
+from server.core.decorator import PrimitiveSpec, register_primitives
+from server.core.lifespans import build_app_lifespan
 from server.core.middware import AccessControlMiddleware
 from server.primitives import prompts, resources, tools
 
@@ -43,16 +43,17 @@ def _build_auth_provider(config: Settings) -> RemoteAuthProvider | None:
 
 def build_mcp_server(settings: Settings | None = None) -> FastMCP:
     config = settings or get_settings()
+    spec_map: dict[str, PrimitiveSpec] = {}
+
     mcp = FastMCP(
         name=config.server_name,
         version=config.server_version,
         instructions="",  # @fixme - 차후, string 채울 것
         auth=_build_auth_provider(config),
-        lifespan=app_lifespan,
+        lifespan=build_app_lifespan(spec_map),
     )
 
     # 수집된 권한 맵 기반으로 list_tools / list_resources / list_prompts 시야 필터링
-    mcp.add_middleware(
-        AccessControlMiddleware(register_primitives(mcp, [tools, resources, prompts]))
-    )
+    spec_map.update(register_primitives(mcp, [tools, resources, prompts]))
+    mcp.add_middleware(AccessControlMiddleware(spec_map))
     return mcp

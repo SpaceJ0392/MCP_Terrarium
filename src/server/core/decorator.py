@@ -30,6 +30,7 @@ class PrimitiveSpec:
     uri: str | None = None
     mime_type: str | None = None
     toolset: ToolsetDomain = "default"
+    module_path: str = ""
     tenant_id: str | None = None
 
     def __post_init__(self) -> None:
@@ -82,6 +83,7 @@ def tool(
                 description=description,
                 permissions=permissions,
                 toolset=toolset,
+                module_path=func.__module__,
             ),
         )
         return tool_boundary(inner)
@@ -112,6 +114,7 @@ def resource(
                 description=description,
                 mime_type=mime_type,
                 permissions=permissions,
+                module_path=func.__module__,
             ),
         )
         return guarded
@@ -138,6 +141,7 @@ def prompt(
                 name=name or func.__name__,
                 description=description,
                 permissions=permissions,
+                module_path=func.__module__,
             ),
         )
         return guarded
