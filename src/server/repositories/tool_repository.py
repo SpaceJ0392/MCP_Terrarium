@@ -97,7 +97,7 @@ class ToolRepository:
         """서버 기동(lifespan) 시 WAL 모드 활성화, ORM 테이블 및 FTS5 가상 테이블을 초기화합니다."""
         async with self._engine.begin() as conn:
             await conn.execute(text("PRAGMA journal_mode=WAL;"))
-            await conn.run_sync(DeclarativeBase.metadata.create_all)
+            await conn.run_sync(Base.metadata.create_all)
             await conn.execute(
                 text(
                     "CREATE VIRTUAL TABLE IF NOT EXISTS tools_fts "

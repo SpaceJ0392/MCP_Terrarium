@@ -40,13 +40,19 @@ class AccessContext:
     permissions: frozenset[str] = field(default_factory=frozenset[str])
     active_toolsets: frozenset[str] | None = None  # None이면 모든 툴셋 허용
 
+    def __post_init__(self) -> None:
+        if not self.user_id or not self.user_id.strip():
+            raise ValueError("user_id는 빈 값일 수 없습니다.")
+        if self.tenant_id is not None and not self.client_id:
+            raise ValueError("tenant_id는 client_id 없이 단독으로 존재할 수 없습니다.")
+
     @property
     def visible_scopes(self) -> frozenset[str | None]:
         """현재 요청자가 조회/호출할 수 있는 소유 스코프 집합 (글로벌 공용=None 항상 포함)"""
         scopes: set[str | None] = {None}
         if self.client_id and self.tenant_id:
             scopes.add(f"{self.client_id}:{self.tenant_id}")
-        elif self.client_id:
+        if self.client_id:
             scopes.add(self.client_id)
         return frozenset(scopes)
 

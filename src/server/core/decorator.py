@@ -193,7 +193,7 @@ def _infer_owner_scope(module_name: str) -> str | None:
     if len(sub_parts) == 1 or sub_parts[1] == SCOPE_CLIENT_SHARED_DIR:
         return client_id
 
-    tenant_id = sub_parts[2]
+    tenant_id = sub_parts[1]
     return f"{client_id}:{tenant_id}"
 
 
