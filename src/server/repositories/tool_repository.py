@@ -22,7 +22,12 @@ from server.core.context import AccessContext
 from server.core.decorator import PrimitiveSpec
 
 ToolStatus = Literal["staged", "verified", "promoted", "deprecated"]
+
+# 상단 정규식: '_'를 토큰에서 제외해 개별 단어로 분리 + snake_case 구문 부스팅용 패턴 추가
 _FTS_TOKEN_RE = re.compile(r"[0-9A-Za-z가-힣]+")
+_SNAKE_CHUNK_RE: Final[re.Pattern[str]] = re.compile(
+    r"[0-9A-Za-z가-힣]+(?:_[0-9A-Za-z가-힣]+)+"
+)
 _UNSET: Final[object] = object()
 
 
@@ -101,7 +106,10 @@ class ToolRepository:
             await conn.execute(
                 text(
                     "CREATE VIRTUAL TABLE IF NOT EXISTS tools_fts "
-                    "USING fts5(name, description, toolset)"
+                    "USING fts5("
+                    "name, description, toolset, "
+                    "tokenize=\"unicode61 separators '_'\""
+                    ")"
                 )
             )
 
@@ -319,10 +327,21 @@ class ToolRepository:
             return len(promoted)
 
     @staticmethod
-    def _build_fts_query(raw_quary: str) -> str:
-        tokens = _FTS_TOKEN_RE.findall(raw_quary)
-        unique_tokens = dict.fromkeys(tokens)
-        return " OR ".join(f'"{tok}"*' for tok in unique_tokens) if tokens else ""
+    def _build_fts_query(raw_query: str) -> str:
+        tokens = list(dict.fromkeys(_FTS_TOKEN_RE.findall(raw_query)))
+
+        if not tokens:
+            return ""
+
+        terms: list[str] = [f'"{tok}"*' for tok in tokens]
+
+        # snake_case 검색어 입력 시, 이니접 단어 구문을 함께 넣어 BM25 순위 우선 보장
+        for chunk in dict.fromkeys(_SNAKE_CHUNK_RE.findall(raw_query)):
+            parts = [p for p in chunk.split("_") if p]
+            if len(parts) >= 2:
+                terms.insert(0, f'"{" ".join(parts)}"')
+
+        return " OR ".join(dict.fromkeys(terms))
 
     async def search_accessible(
         self, query: str, access_ctx: AccessContext, limit: int = 5
