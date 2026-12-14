@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     mcp_port: int = 8001
     mcp_public_url: str = "http://127.0.0.1:8001/mcp"
 
-    # OAuth 2.1 인가 서버 설정 (http 모드에서 사용)
+    # 선택적 외부 OIDC / JWT 연동 (미설정 시 비활성화) [OAuth 2.1 인가 서버 설정 (http 모드에서 사용)]
     oauth_issuer: str | None = None
     oauth_jwks_url: str | None = None
     oauth_audience: str | None = None
@@ -52,10 +52,28 @@ class Settings(BaseSettings):
     backend_timeout_sec: float = 10.0
     backend_api_key: SecretStr | None = None
 
-    # sandbox / tool registry / tool path 연동
+    # 영속 저장소 및 샌드박스 경로
     tool_db_path: Path = ROOT / TOOL_REGISTRY_DB_PATH
     sandbox_path: Path = ROOT / SANDBOX_PATH
     gen_tool_path: Path = ROOT / GEN_TOOL_PATH
+
+    # 독립 클라이언트 인증 및 IP 격리 정책
+    client_api_keys: dict[str, str] = (
+        {}
+    )  # 자체 멀티테넌트 클라이언트용 API Key 매핑 (예: {"sk-shop-123": "shop-app"})
+    allow_anonymous_clients: bool = (
+        True  # 외부 일반 클라이언트(Claude Code 등)의 키 없는 접속 허용 여부
+    )
+    trust_proxy_headers: bool = False
+    anonymous_permissions: tuple[str, ...] = (
+        "general:read",
+        "terrarium:read",
+        "terrarium:write",
+        "terrarium:execute",
+        "generated:read",
+        "generated:write",
+        "generated:execute",
+    )  # 외부 비인증 클라이언트에 부여할 기본 공용 권한
 
     @property
     def resolved_jwks_url(self) -> str | None:

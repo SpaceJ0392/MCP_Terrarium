@@ -12,7 +12,7 @@ from fastmcp.server.dependencies import get_context
 from fastmcp.server.lifespan import lifespan
 
 from server.core.config import get_settings
-from server.core.context import TenantContext, get_tenant_context
+from server.core.context import AccessContext, get_access_context
 from server.core.decorator import PrimitiveSpec
 from server.repositories.tool_repository import tool_repository
 
@@ -27,25 +27,24 @@ def build_app_lifespan(spec_map: dict[str, PrimitiveSpec]):
         await tool_repository.init_schema()
         await tool_repository.sync_from_specs(spec_map)
 
-        # @fixme - 백엔드 외 외부 클라이언트 접근 가능하므로, 동적 클라이언트로 수정 필요
-        http_client = httpx.AsyncClient(
-            base_url=config.backend_base_url, timeout=config.backend_timeout_sec
-        )
+        # 특정 백엔드 URL에 종속되지 않는 순수 범용 외부 HTTP 클라이언트
+        external_http = httpx.AsyncClient(timeout=config.backend_timeout_sec)
 
         try:
-            yield {"http": http_client}
+            yield {"http": external_http}
         finally:
-            await http_client.aclose()
+            await external_http.aclose()
             await tool_repository.dispose()
 
     return app_lifespan
 
 
 def get_http_client() -> httpx.AsyncClient:
-    """lifespan에서 생성된 공용 httpx.AsyncClient를 함수 인자로 주입"""
+    """외부 API 및 동적 URL 호출, 범용 도구용 HTTP 클라이언트"""
     context = get_context()
     return context.lifespan_context["http"]
 
 
-HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
-TenantDep = Annotated[TenantContext, Depends(get_tenant_context)]
+# 도구 함수 시그니처에서 사용할 Annotated 의존성 별칭 (Ruff B008 회피)
+HttpDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
+AccessDep = Annotated[AccessContext, Depends(get_access_context)]

@@ -5,7 +5,12 @@
 import logging
 
 from fastmcp import FastMCP
-from fastmcp.server.auth import JWTVerifier, RemoteAuthProvider
+from fastmcp.server.auth import (
+    AuthProvider,
+    JWTVerifier,
+    RemoteAuthProvider,
+    TokenVerifier,
+)
 from pydantic import AnyHttpUrl
 
 from server.core.config import Settings, get_settings
@@ -35,13 +40,15 @@ def _build_auth_provider(config: Settings) -> RemoteAuthProvider | None:
     return RemoteAuthProvider(
         token_verifier=verifier,
         authorization_servers=[AnyHttpUrl(config.oauth_issuer)],
-        base_url=AnyHttpUrl(
-            config.mcp_public_url.removesuffix("/mcp")
-        ),  # @fixme - 차후 적절한 url 배정 필요
+        base_url=AnyHttpUrl(config.mcp_public_url.rstrip("/").removesuffix("/mcp")),
     )
 
 
-def build_mcp_server(settings: Settings | None = None) -> FastMCP:
+def build_mcp_server(
+    settings: Settings | None = None,
+    *,
+    auth_override: AuthProvider | TokenVerifier | None = None,
+) -> FastMCP:
     config = settings or get_settings()
     spec_map: dict[str, PrimitiveSpec] = {}
 
@@ -49,8 +56,9 @@ def build_mcp_server(settings: Settings | None = None) -> FastMCP:
         name=config.server_name,
         version=config.server_version,
         instructions="",  # @fixme - 차후, string 채울 것
-        auth=_build_auth_provider(config),
+        auth=auth_override or _build_auth_provider(config),
         lifespan=build_app_lifespan(spec_map),
+        mask_error_details=True,
     )
 
     # 수집된 권한 맵 기반으로 list_tools / list_resources / list_prompts 시야 필터링

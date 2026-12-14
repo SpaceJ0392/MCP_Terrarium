@@ -3,7 +3,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from mcp_types import TextResourceContents
 
-from server.core.context import TenantContext
+from server.core.context import AccessContext
 from server.server import build_mcp_server
 
 
@@ -28,7 +28,7 @@ async def test_permission_denied_for_unauthorized_tenant(
     """권한 테스트"""
 
     mcp = build_mcp_server()
-    restricted_tenant = TenantContext(
+    restricted_tenant = AccessContext(
         tenant_id="t_9999", user_id="guest", permissions=frozenset({"none"})
     )
     # get_tenant_context를 참조하는 모듈의 심볼을 테스트 동안만 교체

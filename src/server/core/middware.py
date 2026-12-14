@@ -12,7 +12,7 @@ from mcp import ListPromptsRequest, ListResourcesRequest
 from mcp_types import ListToolsRequest
 
 from server.core.decorator import PrimitiveSpec
-from server.core.lifespans import get_tenant_context
+from server.core.lifespans import get_access_context
 
 
 class AccessControlMiddleware(Middleware):
@@ -27,12 +27,12 @@ class AccessControlMiddleware(Middleware):
         call_next: CallNext[ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        tenant = get_tenant_context()
+        access_ctx = get_access_context()
         return [
             tool
             for tool in tools
             if (spec := self._spec_map.get(f"tool:{tool.name}")) is None
-            or tenant.can_access(spec)
+            or access_ctx.can_access(spec)
         ]
 
     async def on_list_resources(
@@ -41,12 +41,12 @@ class AccessControlMiddleware(Middleware):
         call_next: CallNext[ListResourcesRequest, Sequence[Resource]],
     ) -> Sequence[Resource]:
         resources = await call_next(context)
-        tenant = get_tenant_context()
+        access_ctx = get_access_context()
         return [
             res
             for res in resources
             if (spec := self._spec_map.get(f"resource:{res.uri}")) is None
-            or tenant.can_access(spec)
+            or access_ctx.can_access(spec)
         ]
 
     async def on_list_prompts(
@@ -55,10 +55,10 @@ class AccessControlMiddleware(Middleware):
         call_next: CallNext[ListPromptsRequest, Sequence[Prompt]],
     ) -> Sequence[Prompt]:
         prompts = await call_next(context)
-        tenant = get_tenant_context()
+        access_ctx = get_access_context()
         return [
             prompt
             for prompt in prompts
             if (spec := self._spec_map.get(f"prompt:{prompt.name}")) is None
-            or tenant.can_access(spec)
+            or access_ctx.can_access(spec)
         ]

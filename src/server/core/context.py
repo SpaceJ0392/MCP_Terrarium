@@ -1,27 +1,63 @@
 """
-[미드웨어] - 테넌트 관리용 루프
+[컨텍스트] - 접근 관리용 Contnext
 """
 
+import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
-from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.dependencies import (
+    get_access_token,
+    get_http_headers,
+    get_http_request,
+)
 
 from server.core.config import get_settings
-from server.core.constants import DEV_DEFAULT_TENANT_ID, DEV_DEFAULT_USER_ID
-from server.core.decorator import PrimitiveSpec
+from server.core.constants import (
+    DEV_DEFAULT_CLIENT_ID,
+    DEV_DEFAULT_TENANT_ID,
+    DEV_DEFAULT_USER_ID,
+    HEADER_API_KEY,
+    HEADER_TENANT_ID,
+    HEADER_TOOLSETS,
+    HEADER_USER_ID,
+)
+
+if TYPE_CHECKING:
+    from server.core.decorator import PrimitiveSpec
 
 
 @dataclass(frozen=True)
-class TenantContext:
-    """요청 수명주기 동안 유지되는 테넌트 및 인증/권한 컨텍스트"""
+class AccessContext:
+    """외부 클라이언트와 다중 자체 클라이언트를 동일 규칙으로 처리하는 실행 컨텍스트"""
 
     user_id: str
+    client_id: str | None = (
+        None  # 등록된 클라이언트 ID (Claude Code 등 범용 클라이언트는 None)
+    )
     tenant_id: str | None = None  # 개인 사용자(B2C)나 미소속 요청은 None 허용
     permissions: frozenset[str] = field(default_factory=frozenset[str])
     active_toolsets: frozenset[str] | None = None  # None이면 모든 툴셋 허용
-    access_token: str | None = None
+
+    @property
+    def visible_scopes(self) -> frozenset[str | None]:
+        """현재 요청자가 조회/호출할 수 있는 소유 스코프 집합 (글로벌 공용=None 항상 포함)"""
+        scopes: set[str | None] = {None}
+        if self.client_id and self.tenant_id:
+            scopes.add(f"{self.client_id}:{self.tenant_id}")
+        elif self.client_id:
+            scopes.add(self.client_id)
+        return frozenset(scopes)
+
+    @property
+    def default_write_scope(self) -> str | None:
+        """자기 진화 도구를 새로 생성, 승격 할 때 기본 귀속된 스코프 (범용 클라이언트는 None=글로벌)"""
+        if self.client_id and self.tenant_id:
+            return f"{self.client_id}:{self.tenant_id}"
+        if self.client_id:
+            return self.client_id
+        return None
 
     def require_tenant_id(self) -> str:
         """테넌트 격리가 필수인 서비스 로직 진입 시, non-null tenant_id 보장"""
@@ -37,15 +73,15 @@ class TenantContext:
             return True
         return set(required).issubset(self.permissions)
 
-    def check_access(self, spec: PrimitiveSpec) -> None:
-        """호출/조회 직전에 테넌트 유효성, 소유권, 활성 툴셋, 기능 권한 일괄 검증"""
-        # 테넌트 소유권 검증
-        if spec.tenant_id is not None and spec.tenant_id != self.tenant_id:
+    def check_access(self, spec: "PrimitiveSpec") -> None:
+        """소유 스코프 -> 활성 툴셋 -> 기능 권한 순서로 검증"""
+        # 소유 스코프 검증 (None=글로벌 공용, client_id=클라이언트 공용, client_id:tenant_id=테넌트 전용)
+        if spec.owner_scope not in self.visible_scopes:
             raise PermissionError(
-                f"{spec.name}은 다른 테넌트 전용 항목으로 요청이 차단되었습니다."
+                f"'{spec.name}'은(는) 다른 소유 영역({spec.owner_scope}) 전용 항목 입니다."
             )
 
-        # 활성 툴셋 검증
+        # 활성 툴셋 검증 ('default' 툴셋은 active_toolsets 지정 여부와 무관하게 항상 노출)
         if (
             spec.kind == "tool"
             and spec.toolset != "default"
@@ -62,7 +98,7 @@ class TenantContext:
                 f"'{spec.name}' 실행/조회 권한이 없습니다. (필요 권한: {', '.join(spec.permissions)})"
             )
 
-    def can_access(self, spec: PrimitiveSpec) -> bool:
+    def can_access(self, spec: "PrimitiveSpec") -> bool:
         """목록 필터링용 boolean 판정"""
         try:
             self.check_access(spec)
@@ -74,48 +110,91 @@ class TenantContext:
     def dev_default(cls) -> Self:
         """로컬 stdio 개발 및 Inspector 검증용 기본 컨텍스트"""
         return cls(
+            client_id=DEV_DEFAULT_CLIENT_ID,
             tenant_id=DEV_DEFAULT_TENANT_ID,
             user_id=DEV_DEFAULT_USER_ID,
             permissions=frozenset({"*"}),
-            access_token=None,
         )
 
 
-def get_tenant_context() -> TenantContext:
-    """FastMCP 내장 인증이 검증한 AccessToken에서 테넌트 및 권한 컨텍스트 추출"""
+def get_access_context() -> AccessContext:
+    """로컬 stdio, 선택적 OIDC 토큰, 자체 API Key, 외부 익명 클라이언트를 단일 컨텍스트로 정규화"""
+    settings = get_settings()
+    if settings.mcp_transport == "stdio":
+        return AccessContext.dev_default()
+
+    raw_headers = get_http_headers() or {}
+    headers = {k.lower(): v for k, v in raw_headers.items()}
+    header_toolsets = _parse_csv_frozenset(headers.get(HEADER_TOOLSETS))
+
+    # 선택적 OIDC / JWT 토큰 검증이 된 경우
     token = get_access_token()
-    if token is None:
-        """stdio 용 풀백"""
-        if get_settings().mcp_transport == "stdio":
-            return TenantContext.dev_default()
-        raise PermissionError("인증용 엑세스 토큰이 없습니다.")
+    if token is not None:
+        claims: dict[str, Any] = token.claims or {}
+        user_id = _clean_str(claims.get("sub"))
+        if not user_id:
+            raise PermissionError(
+                "토큰에 유효한 'sub' 클레임이 없어 요청이 차단되었습니다."
+            )
+        client_id = (
+            _clean_str(claims.get("client_id"))
+            or _clean_str(claims.get("azp"))
+            or _clean_str(token.client_id)
+            or "oidc_client"
+        )
+        tenant_id = _clean_str(claims.get("tenant_id"))
+        claim_toolsets = _extract_str_frozenset(claims.get("toolsets"))
 
-    claims: dict[str, Any] = token.claims or {}
-
-    # 사용자 식별자 필수
-    if not isinstance((user_id := claims.get("sub")), str) or not user_id.strip():
-        raise PermissionError(
-            "토큰에 유효한 'sub' 클레임이 없어 요청이 차단되었습니다."
+        return AccessContext(
+            client_id,
+            tenant_id,
+            user_id,
+            permissions=frozenset(token.scopes),
+            active_toolsets=(
+                claim_toolsets if claim_toolsets is not None else header_toolsets
+            ),
         )
 
-    # 테넌트 식별자 없으면 None
-    tenant_id = _extract_non_empty_str(claims.get("tenant_id"))
-    # 활성 툴셋 파싱 (미지정시 None -> 전체 툴셋 허용)
-    active_toolsets = _extract_str_frozenset(claims.get("toolsets"))
+    # MCP 서버 자체 발급 API Key(X-API-Key)로 인증된 멀티테넌트 클라이언트 앱인 경우
+    api_key = _clean_str(headers.get(HEADER_API_KEY))
+    if api_key and api_key in settings.client_api_keys:
+        bound_client_id = settings.client_api_keys[api_key]
 
-    return TenantContext(
-        tenant_id=tenant_id,
-        user_id=str(claims["sub"]),
-        permissions=frozenset(token.scopes),
-        access_token=token.token,
-        active_toolsets=active_toolsets,
+        # 자체 앱이 X-User-ID를 넘기면 사용, 서버 간(M2M) 백그라운드 호출이면 client 기반 식별자 부여
+        delegated_user = (
+            _clean_str(headers.get(HEADER_USER_ID)) or f"service:{bound_client_id}"
+        )
+
+        return AccessContext(
+            client_id=bound_client_id,
+            tenant_id=_clean_str(headers.get(HEADER_TENANT_ID)),
+            user_id=delegated_user,
+            permissions=frozenset(headers.get(HEADER_TOOLSETS) or ()),
+            active_toolsets=header_toolsets,
+        )
+
+    # 키 없이 접속한 외부/공개 클라이언트: tenant_id를 None으로 잠그고 글로벌 공용 도구만 허용
+    if settings.allow_anonymous_clients:
+        client_ip = _extract_client_ip(
+            headers, trust_proxy=settings.trust_proxy_headers
+        )
+        return AccessContext(
+            client_id=_anonymize_ip_client_id(client_ip),
+            user_id=_clean_str(headers.get(HEADER_USER_ID)) or "anonymous",
+            tenant_id=None,
+            permissions=frozenset(settings.anonymous_permissions),
+            active_toolsets=header_toolsets,
+        )
+
+    raise PermissionError(
+        "유효한 클라이언트 인증 키(X-API-Key) 또는 액세스 토큰이 없습니다."
     )
 
 
 """타입 체킹 helper"""
 
 
-def _extract_non_empty_str(value: Any) -> str | None:
+def _clean_str(value: Any) -> str | None:
     if isinstance(value, str):
         return value.strip() or None
     if isinstance(value, int) and not isinstance(value, bool):
@@ -128,3 +207,43 @@ def _extract_str_frozenset(value: Any) -> frozenset[str] | None:
         return None
     items: list[Any] = cast(list[Any], value)
     return frozenset(t.strip() for t in items if isinstance(t, str) and t.strip())
+
+
+def _parse_csv_frozenset(raw: str | None) -> frozenset[str] | None:
+    if raw is None or not raw.strip():
+        return None
+    parsed = frozenset(item.strip() for item in raw.split(",") if item.strip())
+    return parsed or None
+
+
+"""IP 변환 Helper"""
+
+
+def _anonymize_ip_client_id(ip: str) -> str:
+    """IPv4/IPv6 주소를 Windows 경로 및 Python 모듈 식별자로 안전한 client_id로 변환"""
+    digest = hashlib.sha256(ip.encode("utf-8")).hexdigest()[:12]
+    return f"anon_{digest}"
+
+
+def _extract_client_ip(headers: dict[str, str], *, trust_proxy: bool) -> str:
+    """리버스 프록시 헤더 또는 Starlette Request에서 클라이언트 IP 추출 (인메모리 테스트 폴백 포함)"""
+    if trust_proxy:
+        forwarded_for = _clean_str(headers.get("x-forwarded-for"))
+        if forwarded_for:
+            first_ip = forwarded_for.split(",")[0].strip()
+            if first_ip:
+                return first_ip
+
+        real_ip = _clean_str(headers.get("x-real-ip"))
+        if real_ip:
+            return real_ip
+
+    try:
+        request = get_http_request()
+        if request and request.client and request.client.host:
+            return request.client.host
+    except RuntimeError:
+        # 인메모리 Client(mcp) 테스트 등 활성 HTTP 요청이 없는 경우
+        pass
+
+    return "unknown"

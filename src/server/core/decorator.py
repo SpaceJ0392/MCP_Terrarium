@@ -13,8 +13,13 @@ from typing import Any, Literal
 from fastmcp import FastMCP
 
 from server.core._access_types import Permission, ToolsetDomain
-from server.core.constants import SPEC_ATTR
-from server.core.context import get_tenant_context
+from server.core.constants import (
+    GENERATED_PKG_SEGMENT,
+    SCOPE_CLIENT_SHARED_DIR,
+    SCOPE_GLOBAL_DIR,
+    SPEC_ATTR,
+)
+from server.core.context import get_access_context
 from server.core.domain import ALLOWED_PERMISSIONS, ALLOWED_TOOLSETS
 from server.core.exceptions import tool_boundary
 
@@ -24,16 +29,21 @@ type AsyncFunc = Callable[..., Awaitable[Any]]
 @dataclass(frozen=True)
 class PrimitiveSpec:
     kind: Literal["tool", "resource", "prompt"]
-    permissions: tuple[Permission, ...] = ()
-    name: str | None = None
+    name: str
     description: str | None = None
+    toolset: ToolsetDomain = "default"
+    permissions: tuple[Permission, ...] = ()
+    owner_scope: str | None = (
+        None  # None = Global, 'client' : 클라이언트 공용, "client:tenant"=테넌트 전용
+    )
     uri: str | None = None
     mime_type: str | None = None
-    toolset: ToolsetDomain = "default"
     module_path: str = ""
-    tenant_id: str | None = None
 
     def __post_init__(self) -> None:
+        if not self.name or not self.name.strip():
+            raise ValueError("Primitive의 name은 비어 있을 수 없습니다.")
+
         # 권한 검증
         for perm in self.permissions:
             if perm not in ALLOWED_PERMISSIONS:
@@ -45,18 +55,31 @@ class PrimitiveSpec:
         if self.kind == "tool" and self.toolset not in ALLOWED_TOOLSETS:
             raise ValueError(f"등록되지 않은 Toolset입니다: '{self.toolset}'")
 
+        if self.owner_scope is not None and not self.owner_scope.strip():
+            raise ValueError(
+                "owner_scope는 빈 문자열일 수 있습니다. 공용은 None을 사용하세요."
+            )
+
         if self.kind == "resource" and (not self.uri or not self.uri.strip()):
             raise ValueError("Resource는 반드시 유효한 uri를 지정해야 합니다.")
 
 
+def _attach_spec(func: AsyncFunc, spec: PrimitiveSpec) -> None:
+    """래페 체인(__wrapped__)을 따라가며 최신 PrimitiveSpec를 동기화"""
+    current: Any = func
+    while current is not None:
+        setattr(current, SPEC_ATTR, spec)
+        current = getattr(current, "__wrapped__", None)
+
+
 def _guard_access(func: AsyncFunc) -> AsyncFunc:
-    """권한 지정 시, TenantContext 권한, 테넌트, 툴셋 자동 검증 래퍼"""
+    """실행·조회 직전에 소유 스코프, 활성 툴셋, 기능 권한을 일괄 검증하는 래퍼"""
 
     @wraps(func)
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         spec: PrimitiveSpec | None = getattr(wrapper, SPEC_ATTR, None)
         if spec is not None:
-            get_tenant_context().check_access(spec)
+            get_access_context().check_access(spec)
         return await func(*args, **kwargs)
 
     return wrapper
@@ -149,22 +172,29 @@ def prompt(
     return decorator
 
 
-def _attach_spec(func: AsyncFunc, spec: PrimitiveSpec) -> None:
-    """래페 체인(__wrapped__)을 따라가며 최신 PrimitiveSpec를 동기화"""
-    current: Any = func
-    while current is not None:
-        setattr(current, SPEC_ATTR, spec)
-        current = getattr(current, "__wrapped__", None)
-
-
-def _infer_tenant_id(module_name: str) -> str | None:
-    """모듈 경로가 '...generated.<tenant_id>.<module>'이면 소유 테넌트 ID를 추출"""
+def _infer_owner_scope(module_name: str) -> str | None:
+    """
+    generated 하위 모듈 경로에서 owner_scope를 추론합니다.
+    - ...generated._global.<mod>                 -> None (글로벌 공용)
+    - ...generated.<client_id>._shared.<mod>     -> "<client_id>"
+    - ...generated.<client_id>.<tenant_id>.<mod> -> "<client_id>:<tenant_id>"
+    """
     parts = module_name.split(".")
-    if "generated" in parts:
-        gen_idx = parts.index("generated")
-        if gen_idx + 1 < len(parts) - 1:
-            return parts[gen_idx + 1]
-    return None
+    if GENERATED_PKG_SEGMENT not in parts:
+        return None
+
+    gen_idx = parts.index(GENERATED_PKG_SEGMENT)
+    sub_parts = parts[gen_idx + 1 : -1]
+
+    if not sub_parts or sub_parts[0] == SCOPE_GLOBAL_DIR:
+        return None
+
+    client_id = sub_parts[0]
+    if len(sub_parts) == 1 or sub_parts[1] == SCOPE_CLIENT_SHARED_DIR:
+        return client_id
+
+    tenant_id = sub_parts[2]
+    return f"{client_id}:{tenant_id}"
 
 
 def _iter_leaf_modules(packages: Sequence[ModuleType]) -> Iterator[ModuleType]:
@@ -185,7 +215,7 @@ def _register_modules(
     mcp: FastMCP, module: ModuleType, spec_map: dict[str, PrimitiveSpec]
 ) -> None:
     """단일 모듈 내, 선언된 프리미트브를 스캔해 FastMCP 및 spec_map에 등록"""
-    inferred_tenant = _infer_tenant_id(module.__name__)
+    inferred_scope = _infer_owner_scope(module.__name__)
 
     for mod in list(vars(module).values()):
         spec: PrimitiveSpec | None = getattr(mod, SPEC_ATTR, None)
@@ -193,8 +223,8 @@ def _register_modules(
         if spec is None or getattr(mod, "__module__", None) != module.__name__:
             continue
 
-        if inferred_tenant is not None and spec.tenant_id is None:
-            spec = replace(spec, tenant_id=inferred_tenant)
+        if inferred_scope is not None and spec.owner_scope is None:
+            spec = replace(spec, owner_scope=inferred_scope)
             _attach_spec(mod, spec)
 
         if spec.kind == "tool" and spec.name:
