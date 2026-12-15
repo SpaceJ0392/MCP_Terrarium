@@ -20,14 +20,14 @@ dependencies = [
 server = "server.main:main"
 gen_access = "server.scripts.gen_access_types:main"
 
-[tool.poe.tasks.env]
+[tool.poe.tasks.dev]
 help = "개발 환경(.env.dev)으로 서버 실행"
-cmd = "python -m mcp_terrarium"
+cmd = "uv run server"
 env = { APP_ENV = "dev" }
 
 [tool.poe.tasks.prod]
 help = "운영 환경(.env.prod)으로 서버 실행"
-cmd = "python -m mcp_terrarium"
+cmd = "uv run server"
 env = { APP_ENV = "prod" }
 
 [build-system]
@@ -36,6 +36,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "poethepoet>=0.49.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
 ]

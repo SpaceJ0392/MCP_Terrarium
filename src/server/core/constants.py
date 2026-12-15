@@ -10,6 +10,9 @@ DEV_DEFAULT_CLIENT_ID: Final[str] = "dev"
 DEV_DEFAULT_USER_ID: Final[str] = "dev_user"
 DEV_DEFAULT_TENANT_ID: Final[str] = "dev_tenant"
 
+# 툴셋 필터링이 켜져도 항상 노출되는 코어 툴셋
+CORE_TOOLSETS: Final[frozenset[str]] = frozenset({"default", "terrarium"})
+
 # generated/ 하위 디렉터리 매핑 예약어 (Windows 경로 호환을 위해 ':' 대신 디렉터리 계층 사용)
 # - generated/_global/<tool>.py                 -> owner_scope = None (전 클라이언트 공용)
 # - generated/<client_id>/_shared/<tool>.py     -> owner_scope = "<client_id>"

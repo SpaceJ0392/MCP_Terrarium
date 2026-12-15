@@ -3,6 +3,7 @@
 """
 
 import importlib
+import inspect
 import pkgutil
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
@@ -96,6 +97,9 @@ def tool(
     toolset: ToolsetDomain = "default",
 ) -> Callable[[AsyncFunc], AsyncFunc]:
     def decorator(func: AsyncFunc) -> AsyncFunc:
+        resolved_description = (
+            description if description is not None else inspect.getdoc(func)
+        )
         inner = _guard_access(func)
         setattr(
             inner,
@@ -103,7 +107,7 @@ def tool(
             PrimitiveSpec(
                 kind="tool",
                 name=name or func.__name__,
-                description=description,
+                description=resolved_description,
                 permissions=permissions,
                 toolset=toolset,
                 module_path=func.__module__,
@@ -126,6 +130,9 @@ def resource(
     permissions: tuple[Permission, ...] = (),
 ) -> Callable[[AsyncFunc], AsyncFunc]:
     def decorator(func: AsyncFunc) -> AsyncFunc:
+        resolved_description = (
+            description if description is not None else inspect.getdoc(func)
+        )
         guarded = _guard_access(func)
         setattr(
             guarded,
@@ -134,7 +141,7 @@ def resource(
                 kind="resource",
                 uri=uri,
                 name=name or func.__name__,
-                description=description,
+                description=resolved_description,
                 mime_type=mime_type,
                 permissions=permissions,
                 module_path=func.__module__,
@@ -155,6 +162,9 @@ def prompt(
     permissions: tuple[Permission, ...] = (),
 ) -> Callable[[AsyncFunc], AsyncFunc]:
     def decorator(func: AsyncFunc) -> AsyncFunc:
+        resolved_description = (
+            description if description is not None else inspect.getdoc(func)
+        )
         guarded = _guard_access(func)
         setattr(
             guarded,
@@ -162,7 +172,7 @@ def prompt(
             PrimitiveSpec(
                 kind="prompt",
                 name=name or func.__name__,
-                description=description,
+                description=resolved_description,
                 permissions=permissions,
                 module_path=func.__module__,
             ),

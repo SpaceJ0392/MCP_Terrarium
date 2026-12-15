@@ -8,14 +8,13 @@ from fastmcp import FastMCP
 from fastmcp.server.auth import (
     AuthProvider,
     JWTVerifier,
-    RemoteAuthProvider,
     TokenVerifier,
 )
-from pydantic import AnyHttpUrl
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from server.core.config import Settings, get_settings
 from server.core.decorator import PrimitiveSpec, register_primitives
-from server.core.domain import BASE_ALLOWED_PERMISSIONS
 from server.core.lifespans import build_app_lifespan
 from server.core.middware import AccessControlMiddleware
 from server.primitives import prompts, resources, tools
@@ -23,7 +22,7 @@ from server.primitives import prompts, resources, tools
 logger = logging.getLogger("mcp_terrarium.server")
 
 
-def _build_auth_provider(config: Settings) -> RemoteAuthProvider | None:
+def _build_auth_provider(config: Settings) -> JWTVerifier | None:
     """http 전송 모드일 때, FastMCP 내장 JWKS 검증기 + RFC 9728 메타데이터 자동 구성"""
     if (
         config.mcp_transport != "http"
@@ -32,18 +31,31 @@ def _build_auth_provider(config: Settings) -> RemoteAuthProvider | None:
     ):
         return None
 
-    verifier = JWTVerifier(
+    return JWTVerifier(
         jwks_uri=config.resolved_jwks_url,
         issuer=config.oauth_issuer,
         audience=config.resolved_audience,
     )
 
-    return RemoteAuthProvider(
-        token_verifier=verifier,
-        authorization_servers=[AnyHttpUrl(config.oauth_issuer)],
-        base_url=AnyHttpUrl(config.mcp_public_url.rstrip("/").removesuffix("/mcp")),
-        scopes_supported=list(BASE_ALLOWED_PERMISSIONS),
-    )
+
+def _register_oauth_metadata_route(mcp: FastMCP, config: Settings) -> None:
+    """RFC 9728 OAuth 2.1 Protected Resource Metadata 공개 엔드포인트"""
+    if config.mcp_transport != "http" or not config.oauth_issuer:
+        return
+
+    resource_url = config.mcp_public_url.rstrip("/")
+    issuer_url = config.oauth_issuer.rstrip("/")
+
+    @mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
+    async def oauth_protected_resource(_request: Request) -> JSONResponse:
+        return JSONResponse(
+            {
+                "resource": resource_url,
+                "authorization_servers": [issuer_url],
+                "bearer_methods_supported": ["header"],
+                "scopes_supported": list(""),  # @fixme
+            }
+        )
 
 
 def build_mcp_server(
@@ -58,12 +70,15 @@ def build_mcp_server(
         name=config.server_name,
         version=config.server_version,
         instructions="",  # @fixme - 차후, string 채울 것
-        auth=auth_override or _build_auth_provider(config),
+        auth=auth_override or None,
         lifespan=build_app_lifespan(spec_map),
         mask_error_details=True,
     )
 
+    _register_oauth_metadata_route(mcp, config)
     # 수집된 권한 맵 기반으로 list_tools / list_resources / list_prompts 시야 필터링
     spec_map.update(register_primitives(mcp, [tools, resources, prompts]))
-    mcp.add_middleware(AccessControlMiddleware(spec_map))
+    mcp.add_middleware(
+        AccessControlMiddleware(spec_map, verifier=_build_auth_provider(config))
+    )
     return mcp

@@ -2,6 +2,7 @@
 [도메인] 권한 등 도메인 제약 사항 중앙 통제
 """
 
+import re
 from typing import Final
 
 """시스템 전체에서 인정되는 권한 도메인"""
@@ -37,3 +38,8 @@ BASE_ALLOWED_PERMISSIONS: Final[frozenset[str]] = frozenset(
 
 # 오타·불일치 방지 (모듈 로드 시점에 전체 집합의 부분집합인지 즉시 검증)
 assert set(BASE_ALLOWED_PERMISSIONS).issubset(ALLOWED_PERMISSIONS)
+
+# 권한 패턴 불일치 방지
+PERMISSION_PATTERN: Final[re.Pattern[str]] = re.compile(
+    rf"^({'|'.join(PERMISSION_DOMAINS)}):({'|'.join(PERMISSION_ACTIONS)})$"
+)

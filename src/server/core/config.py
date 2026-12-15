@@ -61,22 +61,16 @@ class Settings(BaseSettings):
     sandbox_path: Path = ROOT / SANDBOX_PATH
     gen_tool_path: Path = ROOT / GEN_TOOL_PATH
 
-    # 독립 클라이언트 인증 및 IP 격리 정책
-    client_api_keys: dict[str, str] = (
-        {}
-    )  # API Key -> client_id 매핑 (예: {"sk-live-web": "main_web"})
-    client_api_permissions: dict[str, list[str]] = Field(
-        default_factory=dict
-    )  # client_id -> 해당 키에 허용된 최대 권한 목록 (예: {"main_web": ["general:read", "terrarium:read", "terrarium:write"]})
+    # API KEY 기반 멀티테넌트 클라이언트 설정
+    client_api_keys: dict[str, str] = Field(default_factory=dict)
+    client_api_permissions: dict[str, list[str]] = Field(default_factory=dict)
 
     # 익명 클라이언트 설정
-    allow_anonymous_clients: bool = (
-        False  # 외부 일반 클라이언트(Claude Code 등)의 키 없는 접속 허용 여부
-    )
+    allow_anonymous_clients: bool = False  # 키 없는 접속 허용 여부
     trust_proxy_headers: bool = False
-    anonymous_permissions: tuple[str, ...] = tuple(
-        BASE_ALLOWED_PERMISSIONS
-    )  # 외부 비인증 클라이언트에 부여할 기본 공용 권한
+    anonymous_permissions: tuple[str, ...] = Field(
+        default_factory=lambda: tuple(BASE_ALLOWED_PERMISSIONS)
+    )
 
     @property
     def resolved_jwks_url(self) -> str | None:
@@ -91,7 +85,7 @@ class Settings(BaseSettings):
         return self.oauth_audience or self.mcp_public_url
 
 
-@lru_cache
+@lru_cache(maxsize=1)
 def get_settings() -> Settings:
     env = os.getenv("APP_ENV", "dev").lower()
 

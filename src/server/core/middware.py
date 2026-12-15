@@ -3,23 +3,75 @@
 """
 
 from collections.abc import Sequence
+from typing import Any
 
 from fastmcp.prompts.base import Prompt
 from fastmcp.resources.base import Resource
+from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.server.dependencies import get_access_token, get_http_headers
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool
 from mcp import ListPromptsRequest, ListResourcesRequest
 from mcp_types import ListToolsRequest
 
+from server.core.config import get_settings
+from server.core.context import (
+    AccessContext,
+    bind_access_context,
+    resolve_http_access_context,
+)
 from server.core.decorator import PrimitiveSpec
 from server.core.lifespans import get_access_context
 
 
 class AccessControlMiddleware(Middleware):
-    """소유 테넌트, 활성 툴셋, 기능 권한을 기준으로 모든 list_* 응답을 필터링합니다."""
+    """요청 입구 인증 정규화 + 프리미티브 시야(tools/resources/prompts) 필터링 통합 미들웨어"""
 
-    def __init__(self, spec_map: dict[str, PrimitiveSpec]) -> None:
+    def __init__(
+        self,
+        spec_map: dict[str, PrimitiveSpec],
+        verifier: JWTVerifier | None = None,
+    ) -> None:
         self._spec_map = spec_map
+        self._verifier = verifier
+
+    async def on_message(
+        self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]
+    ) -> Any:
+        settings = get_settings()
+
+        if settings.mcp_transport == "stdio":
+            with bind_access_context(AccessContext.dev_default()):
+                return await call_next(context)
+
+        # 테스트용 auth_override 토큰이 이미 주입된 경우 우선 사용
+        verified_token = get_access_token()
+        if verified_token is None:
+            raw_headers = get_http_headers() or {}
+            headers = {k.lower(): v for k, v in raw_headers.items()}
+            auth_header = headers.get("authorization", "")
+
+            if auth_header:
+                scheme, _, raw_token = auth_header.partition(" ")
+                token_str = raw_token.strip()
+
+                if (
+                    scheme.lower() != "bearer"
+                    or not token_str
+                    or self._verifier is None
+                ):
+                    raise PermissionError("유효하지 않은 Authorization 헤더입니다.")
+
+                if (
+                    verified_token := await self._verifier.verify_token(token_str)
+                ) is None:
+                    raise PermissionError("유효하지 않거나, 만료된 액세스 토큰입니다.")
+
+                access_ctx = resolve_http_access_context(
+                    settings, verified_token=verified_token
+                )
+                with bind_access_context(access_ctx):
+                    return await call_next(context)
 
     async def on_list_tools(
         self,

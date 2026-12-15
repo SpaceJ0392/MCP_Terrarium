@@ -3,17 +3,19 @@
 """
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self
 
 from fastmcp.server.dependencies import (
-    get_access_token,
+    AccessToken,
     get_http_headers,
     get_http_request,
 )
 
-from server.core.config import get_settings
+from server.core.config import Settings, get_settings
 from server.core.constants import (
     DEV_DEFAULT_CLIENT_ID,
     DEV_DEFAULT_TENANT_ID,
@@ -29,7 +31,7 @@ if TYPE_CHECKING:
     from server.core.decorator import PrimitiveSpec
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class AccessContext:
     """외부 클라이언트와 다중 자체 클라이언트를 동일 규칙으로 처리하는 실행 컨텍스트"""
 
@@ -124,39 +126,66 @@ class AccessContext:
         )
 
 
+_current_accesss_context: ContextVar[AccessContext | None] = ContextVar(
+    "_current_access_context", default=None
+)
+
+
+@contextmanager
+def bind_access_context(ctx: AccessContext) -> Generator[AccessContext]:
+    """요청 수명주기 동안 정규화된 AccessContext를 ContextVar에 바인딩"""
+    token = _current_accesss_context.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _current_accesss_context.reset(token)
+
+
 def get_access_context() -> AccessContext:
-    """로컬 stdio, 선택적 OIDC 토큰, 자체 API Key, 외부 익명 클라이언트를 단일 컨텍스트로 정규화"""
+    """미들웨어가 바인딩한 컨텍스트를 반환 (stdio 및 단위 테스트 직접 호출 폴백 포함)"""
+    if (cached := _current_accesss_context.get()) is not None:
+        return cached
+
     settings = get_settings()
     if settings.mcp_transport == "stdio":
         return AccessContext.dev_default()
+
+    return resolve_http_access_context(settings, verified_token=None)
+
+
+def resolve_http_access_context(
+    settings: Settings, *, verified_token: AccessToken | None
+) -> AccessContext:
+    """HTTP 요청 헤더와 검증된 토큰을 단일 AccessContext로 정규화"""
 
     raw_headers = get_http_headers() or {}
     headers = {k.lower(): v for k, v in raw_headers.items()}
     header_toolsets = _parse_csv_frozenset(headers.get(HEADER_TOOLSETS))
 
     # 선택적 OIDC / JWT 토큰 검증이 된 경우
-    token = get_access_token()
-    if token is not None:
-        claims: dict[str, Any] = token.claims or {}
+    if verified_token is not None:
+        claims: dict[str, Any] = verified_token.claims or {}
+
         user_id = _clean_str(claims.get("sub"))
         if not user_id:
             raise PermissionError(
                 "토큰에 유효한 'sub' 클레임이 없어 요청이 차단되었습니다."
             )
+
         client_id = (
             _clean_str(claims.get("client_id"))
             or _clean_str(claims.get("azp"))
-            or _clean_str(token.client_id)
+            or _clean_str(verified_token.client_id)
             or "oidc_client"
         )
         tenant_id = _clean_str(claims.get("tenant_id"))
-        claim_toolsets = _extract_str_frozenset(claims.get("toolsets"))
+        claim_toolsets = _extract_frozenset(claims.get("toolsets"))
 
         return AccessContext(
             user_id=user_id,
             client_id=client_id,
             tenant_id=tenant_id,
-            permissions=frozenset(token.scopes),
+            permissions=frozenset(verified_token.scopes),
             active_toolsets=(
                 claim_toolsets if claim_toolsets is not None else header_toolsets
             ),
@@ -174,7 +203,7 @@ def get_access_context() -> AccessContext:
 
         # 서버에 등록된 클라이언트 최대 허용 권한을 기준으로 헤더 위임 권한을 교집합 제한
         max_allowed_perms = frozenset(
-            settings.client_api_permissions.get(bound_client_id, ())
+            settings.client_api_permissions.get(bound_client_id, [])
         )
         delegated_perms = _parse_csv_frozenset(headers.get(HEADER_PERMISSIONS))
         effective_perms = (
@@ -213,25 +242,26 @@ def get_access_context() -> AccessContext:
 
 
 def _clean_str(value: Any) -> str | None:
-    if isinstance(value, str):
-        return value.strip() or None
-    if isinstance(value, int) and not isinstance(value, bool):
-        return str(value)
-    return None
+    return None if not isinstance(value, str) else value.strip() or None
 
 
-def _extract_str_frozenset(value: Any) -> frozenset[str] | None:
-    if not isinstance(value, list):
+def _extract_frozenset(value: Any) -> frozenset[str] | None:
+    if value is None:
         return None
-    items: list[Any] = cast(list[Any], value)
-    return frozenset(t.strip() for t in items if isinstance(t, str) and t.strip())
+    if isinstance(value, str):
+        return frozenset(
+            part.strip() for part in value.replace(",", " ").split() if part.strip()
+        )
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return frozenset(str(item).strip() for item in value if str(item).strip())
+
+    return None
 
 
 def _parse_csv_frozenset(raw: str | None) -> frozenset[str] | None:
     if raw is None or not raw.strip():
         return None
-    parsed = frozenset(item.strip() for item in raw.split(",") if item.strip())
-    return parsed or None
+    return frozenset(item.strip() for item in raw.split(",") if item.strip()) or None
 
 
 """IP 변환 Helper"""
@@ -245,16 +275,11 @@ def _anonymize_ip_client_id(ip: str) -> str:
 
 def _extract_client_ip(headers: dict[str, str], *, trust_proxy: bool) -> str:
     """리버스 프록시 헤더 또는 Starlette Request에서 클라이언트 IP 추출 (인메모리 테스트 폴백 포함)"""
-    if trust_proxy:
-        forwarded_for = _clean_str(headers.get("x-forwarded-for"))
-        if forwarded_for:
-            first_ip = forwarded_for.split(",")[0].strip()
-            if first_ip:
-                return first_ip
+    if trust_proxy and (forwarded_for := _clean_str(headers.get("x-forwarded-for"))):
+        return forwarded_for.split(",")[0].strip()
 
-        real_ip = _clean_str(headers.get("x-real-ip"))
-        if real_ip:
-            return real_ip
+    if (real_ip := _clean_str(headers.get("x-real-ip"))) is not None:
+        return real_ip
 
     try:
         request = get_http_request()
