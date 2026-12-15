@@ -12,6 +12,9 @@ wheels/
 .env
 .env.*
 
+# 샘플 템플릿 추적 허용
+!.env.example 
+
 # sql file (-wal 임시 파일 포함)
 data/*.db
 data/*.db-wal

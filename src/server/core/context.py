@@ -19,6 +19,7 @@ from server.core.constants import (
     DEV_DEFAULT_TENANT_ID,
     DEV_DEFAULT_USER_ID,
     HEADER_API_KEY,
+    HEADER_PERMISSIONS,
     HEADER_TENANT_ID,
     HEADER_TOOLSETS,
     HEADER_USER_ID,
@@ -152,9 +153,9 @@ def get_access_context() -> AccessContext:
         claim_toolsets = _extract_str_frozenset(claims.get("toolsets"))
 
         return AccessContext(
-            client_id,
-            tenant_id,
-            user_id,
+            user_id=user_id,
+            client_id=client_id,
+            tenant_id=tenant_id,
             permissions=frozenset(token.scopes),
             active_toolsets=(
                 claim_toolsets if claim_toolsets is not None else header_toolsets
@@ -171,11 +172,22 @@ def get_access_context() -> AccessContext:
             _clean_str(headers.get(HEADER_USER_ID)) or f"service:{bound_client_id}"
         )
 
+        # 서버에 등록된 클라이언트 최대 허용 권한을 기준으로 헤더 위임 권한을 교집합 제한
+        max_allowed_perms = frozenset(
+            settings.client_api_permissions.get(bound_client_id, ())
+        )
+        delegated_perms = _parse_csv_frozenset(headers.get(HEADER_PERMISSIONS))
+        effective_perms = (
+            max_allowed_perms & delegated_perms
+            if delegated_perms is not None
+            else max_allowed_perms
+        )
+
         return AccessContext(
             client_id=bound_client_id,
             tenant_id=_clean_str(headers.get(HEADER_TENANT_ID)),
             user_id=delegated_user,
-            permissions=frozenset(headers.get(HEADER_TOOLSETS) or ()),
+            permissions=effective_perms,
             active_toolsets=header_toolsets,
         )
 
@@ -186,7 +198,7 @@ def get_access_context() -> AccessContext:
         )
         return AccessContext(
             client_id=_anonymize_ip_client_id(client_ip),
-            user_id=_clean_str(headers.get(HEADER_USER_ID)) or "anonymous",
+            user_id="anonymous",  # 키가 없으므로 익명으로 강제
             tenant_id=None,
             permissions=frozenset(settings.anonymous_permissions),
             active_toolsets=header_toolsets,

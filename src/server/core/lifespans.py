@@ -52,6 +52,6 @@ def get_spec_map() -> dict[str, PrimitiveSpec]:
 
 
 # 도구 함수 시그니처에서 사용할 Annotated 의존성 별칭 (Ruff B008 회피)
-HttpDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
-AccessDep = Annotated[AccessContext, Depends(get_access_context)]
-SpecMapDep = Annotated[dict[str, PrimitiveSpec], Depends(get_spec_map)]
+type HttpDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
+type AccessDep = Annotated[AccessContext, Depends(get_access_context)]
+type SpecMapDep = Annotated[dict[str, PrimitiveSpec], Depends(get_spec_map)]

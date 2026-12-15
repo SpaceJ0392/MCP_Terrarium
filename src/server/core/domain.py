@@ -23,3 +23,17 @@ ALLOWED_TOOLSETS: Final[frozenset[str]] = frozenset(TOOLSET_DOMAINS)
 ALLOWED_PERMISSIONS: Final[frozenset[str]] = frozenset(
     f"{d}:{a}" for d in PERMISSION_DOMAINS for a in PERMISSION_ACTIONS
 )
+
+"""기본적으로 모두에게 제공하는 권한"""
+BASE_ALLOWED_PERMISSIONS: Final[frozenset[str]] = frozenset(
+    {
+        "general:read",
+        "terrarium:read",
+        "terrarium:write",
+        "generated:read",
+        "generated:execute",
+    }
+)
+
+# 오타·불일치 방지 (모듈 로드 시점에 전체 집합의 부분집합인지 즉시 검증)
+assert set(BASE_ALLOWED_PERMISSIONS).issubset(ALLOWED_PERMISSIONS)

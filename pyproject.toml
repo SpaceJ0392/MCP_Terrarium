@@ -20,6 +20,16 @@ dependencies = [
 server = "server.main:main"
 gen_access = "server.scripts.gen_access_types:main"
 
+[tool.poe.tasks.env]
+help = "개발 환경(.env.dev)으로 서버 실행"
+cmd = "python -m mcp_terrarium"
+env = { APP_ENV = "dev" }
+
+[tool.poe.tasks.prod]
+help = "운영 환경(.env.prod)으로 서버 실행"
+cmd = "python -m mcp_terrarium"
+env = { APP_ENV = "prod" }
+
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
 build-backend = "uv_build"

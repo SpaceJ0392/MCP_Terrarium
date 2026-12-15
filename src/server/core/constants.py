@@ -24,6 +24,7 @@ HEADER_CLIENT_ID: Final[str] = "x-client-id"
 HEADER_TENANT_ID: Final[str] = "x-tenant-id"
 HEADER_USER_ID: Final[str] = "x-user-id"
 HEADER_TOOLSETS: Final[str] = "x-toolsets"
+HEADER_PERMISSIONS: Final[str] = "x-permissions"
 HEADER_AUTHORIZATION: Final[str] = "Authorization"
 
 # path

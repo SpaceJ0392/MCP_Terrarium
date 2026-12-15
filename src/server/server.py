@@ -15,6 +15,7 @@ from pydantic import AnyHttpUrl
 
 from server.core.config import Settings, get_settings
 from server.core.decorator import PrimitiveSpec, register_primitives
+from server.core.domain import BASE_ALLOWED_PERMISSIONS
 from server.core.lifespans import build_app_lifespan
 from server.core.middware import AccessControlMiddleware
 from server.primitives import prompts, resources, tools
@@ -41,6 +42,7 @@ def _build_auth_provider(config: Settings) -> RemoteAuthProvider | None:
         token_verifier=verifier,
         authorization_servers=[AnyHttpUrl(config.oauth_issuer)],
         base_url=AnyHttpUrl(config.mcp_public_url.rstrip("/").removesuffix("/mcp")),
+        scopes_supported=list(BASE_ALLOWED_PERMISSIONS),
     )
 
 

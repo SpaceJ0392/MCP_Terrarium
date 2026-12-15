@@ -25,10 +25,11 @@ def main() -> None:
 
     if settings.mcp_transport == "http":
         logger.info(
-            "Starting %s via Streamable HTTP (http://%s:%d/mcp)",
+            "Starting %s via Streamable HTTP (http://%s:%d/mcp) | env: %s",
             settings.server_name,
             settings.mcp_host,
             settings.mcp_port,
+            settings.app_env,
         )
         mcp.run(
             transport=settings.mcp_transport,
@@ -36,7 +37,11 @@ def main() -> None:
             port=settings.mcp_port,
         )
     else:
-        logger.info("Starting %s via stdio", settings.server_name)
+        logger.info(
+            "Starting %s via stdio | env: %s",
+            settings.server_name,
+            settings.app_env,
+        )
         mcp.run(transport=settings.mcp_transport)
 
 
