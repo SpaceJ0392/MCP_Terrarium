@@ -363,7 +363,7 @@ class ToolRepository:
         conditions: list[Any] = [ToolModel.status == "promoted", scope_clause]
 
         if access_ctx.active_toolsets is not None:
-            allowed_toolsets = access_ctx.active_toolsets | {"default"}
+            allowed_toolsets = access_ctx.active_toolsets | {"default", "terrarium"}
             conditions.append(ToolModel.toolset.in_(allowed_toolsets))
 
         async with self._session_factory() as session:

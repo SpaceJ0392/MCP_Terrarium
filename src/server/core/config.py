@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from server.core._access_types import Permission
 from server.core.constants import GEN_TOOL_PATH, SANDBOX_PATH, TOOL_REGISTRY_DB_PATH
 from server.services.utility.file import get_project_root
 
@@ -65,7 +66,7 @@ class Settings(BaseSettings):
         True  # 외부 일반 클라이언트(Claude Code 등)의 키 없는 접속 허용 여부
     )
     trust_proxy_headers: bool = False
-    anonymous_permissions: tuple[str, ...] = (
+    anonymous_permissions: tuple[Permission, ...] = (
         "general:read",
         "terrarium:read",
         "terrarium:write",

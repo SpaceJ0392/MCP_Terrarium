@@ -3,7 +3,7 @@
 """
 
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, cast
 
 import httpx
 from fastmcp import FastMCP
@@ -31,7 +31,7 @@ def build_app_lifespan(spec_map: dict[str, PrimitiveSpec]):
         external_http = httpx.AsyncClient(timeout=config.backend_timeout_sec)
 
         try:
-            yield {"http": external_http}
+            yield {"http": external_http, "spec_map": spec_map}
         finally:
             await external_http.aclose()
             await tool_repository.dispose()
@@ -45,6 +45,13 @@ def get_http_client() -> httpx.AsyncClient:
     return context.lifespan_context["http"]
 
 
+def get_spec_map() -> dict[str, PrimitiveSpec]:
+    """런타임 등록된 프리미티브 스펙 맵 반환 (동적 실행 및 핫 리로드용)"""
+    context = get_context()
+    return cast(dict[str, PrimitiveSpec], context.lifespan_context["spec_map"])
+
+
 # 도구 함수 시그니처에서 사용할 Annotated 의존성 별칭 (Ruff B008 회피)
 HttpDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
 AccessDep = Annotated[AccessContext, Depends(get_access_context)]
+SpecMapDep = Annotated[dict[str, PrimitiveSpec], Depends(get_spec_map)]
