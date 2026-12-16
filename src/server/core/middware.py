@@ -46,6 +46,8 @@ class AccessControlMiddleware(Middleware):
 
         # 테스트용 auth_override 토큰이 이미 주입된 경우 우선 사용
         verified_token = get_access_token()
+
+        # 주입된 토큰이 없을 때만 Authorization 헤더에서 Bearer 토큰을 직접 검증
         if verified_token is None:
             raw_headers = get_http_headers() or {}
             headers = {k.lower(): v for k, v in raw_headers.items()}
@@ -67,11 +69,12 @@ class AccessControlMiddleware(Middleware):
                 ) is None:
                     raise PermissionError("유효하지 않거나, 만료된 액세스 토큰입니다.")
 
-                access_ctx = resolve_http_access_context(
-                    settings, verified_token=verified_token
-                )
-                with bind_access_context(access_ctx):
-                    return await call_next(context)
+        # JWT(기존/신규 검증), X-API-Key, 익명 경로 모두 이곳으로 합류
+        access_ctx = resolve_http_access_context(
+            settings, verified_token=verified_token
+        )
+        with bind_access_context(access_ctx):
+            return await call_next(context)
 
     async def on_list_tools(
         self,

@@ -14,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from server.core.config import Settings, get_settings
+from server.core.constants import OAUTH_ADVERISED_SCOPES
 from server.core.decorator import PrimitiveSpec, register_primitives
 from server.core.lifespans import build_app_lifespan
 from server.core.middware import AccessControlMiddleware
@@ -47,13 +48,14 @@ def _register_oauth_metadata_route(mcp: FastMCP, config: Settings) -> None:
     issuer_url = config.oauth_issuer.rstrip("/")
 
     @mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
+    @mcp.custom_route("/.well-known/oauth-protected-resource/mcp", methods=["GET"])
     async def oauth_protected_resource(_request: Request) -> JSONResponse:
         return JSONResponse(
             {
                 "resource": resource_url,
                 "authorization_servers": [issuer_url],
                 "bearer_methods_supported": ["header"],
-                "scopes_supported": list(""),  # @fixme
+                "scopes_supported": list(OAUTH_ADVERISED_SCOPES),
             }
         )
 

@@ -11,8 +11,12 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from server.core.constants import GEN_TOOL_PATH, SANDBOX_PATH, TOOL_REGISTRY_DB_PATH
-from server.core.domain import BASE_ALLOWED_PERMISSIONS
+from server.core.constants import (
+    BASE_ALLOWED_PERMISSIONS,
+    GEN_TOOL_PATH,
+    SANDBOX_PATH,
+    TOOL_REGISTRY_DB_PATH,
+)
 from server.services.utility.file import get_project_root
 
 ROOT = get_project_root()

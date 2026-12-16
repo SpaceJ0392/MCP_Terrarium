@@ -15,13 +15,14 @@ from fastmcp import FastMCP
 
 from server.core._access_types import Permission, ToolsetDomain
 from server.core.constants import (
+    ALLOWED_PERMISSIONS,
+    ALLOWED_TOOLSETS,
     GENERATED_PKG_SEGMENT,
     SCOPE_CLIENT_SHARED_DIR,
     SCOPE_GLOBAL_DIR,
     SPEC_ATTR,
 )
 from server.core.context import get_access_context
-from server.core.domain import ALLOWED_PERMISSIONS, ALLOWED_TOOLSETS
 from server.core.exceptions import tool_boundary
 
 type AsyncFunc = Callable[..., Awaitable[Any]]
