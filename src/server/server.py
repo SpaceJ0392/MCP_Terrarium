@@ -1,15 +1,12 @@
 """
-[조립 루트] FastMCP 생성, LifeSpan, DI
+[조립 루트] FastMCP 생성, LifeSpan, 프리미티브 바인딩, 미들웨어·게이트 결합
 """
 
 import logging
 
 from fastmcp import FastMCP
-from fastmcp.server.auth import (
-    AuthProvider,
-    JWTVerifier,
-    TokenVerifier,
-)
+from fastmcp.server.auth import JWTVerifier
+from starlette.middleware import Middleware as HttpMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -17,14 +14,14 @@ from server.core.config import Settings, get_settings
 from server.core.constants import OAUTH_ADVERISED_SCOPES
 from server.core.decorator import PrimitiveSpec, register_primitives
 from server.core.lifespans import build_app_lifespan
-from server.core.middware import AccessControlMiddleware
+from server.core.middware import AccessControlMiddleware, HttpAuthFirstTouchMiddleware
 from server.primitives import prompts, resources, tools
 
 logger = logging.getLogger("mcp_terrarium.server")
 
 
 def _build_auth_provider(config: Settings) -> JWTVerifier | None:
-    """http 전송 모드일 때, FastMCP 내장 JWKS 검증기 + RFC 9728 메타데이터 자동 구성"""
+    """http 전송 모드일 때, OIDC/JWKS 기반 JWT 검증기 생성"""
     if (
         config.mcp_transport != "http"
         or not config.resolved_jwks_url
@@ -39,13 +36,11 @@ def _build_auth_provider(config: Settings) -> JWTVerifier | None:
     )
 
 
-def _register_oauth_metadata_route(mcp: FastMCP, config: Settings) -> None:
-    """RFC 9728 OAuth 2.1 Protected Resource Metadata 공개 엔드포인트"""
-    if config.mcp_transport != "http" or not config.oauth_issuer:
-        return
+def _register_custom_route(mcp: FastMCP, config: Settings) -> None:
+    """RFC 9728 OAuth 2.1 보호 리소스 메타데이터 및 헬스체크 공개 라우트 등록"""
 
     resource_url = config.mcp_public_url.rstrip("/")
-    issuer_url = config.oauth_issuer.rstrip("/")
+    auth_servers = [config.oauth_issuer] if config.oauth_issuer else []
 
     @mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
     @mcp.custom_route("/.well-known/oauth-protected-resource/mcp", methods=["GET"])
@@ -53,34 +48,43 @@ def _register_oauth_metadata_route(mcp: FastMCP, config: Settings) -> None:
         return JSONResponse(
             {
                 "resource": resource_url,
-                "authorization_servers": [issuer_url],
+                "authorization_servers": auth_servers,
                 "bearer_methods_supported": ["header"],
                 "scopes_supported": list(OAUTH_ADVERISED_SCOPES),
             }
         )
 
+    @mcp.custom_route("/health", methods=["GET"])
+    async def health(_request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok"})
 
-def build_mcp_server(
-    settings: Settings | None = None,
-    *,
-    auth_override: AuthProvider | TokenVerifier | None = None,
-) -> FastMCP:
-    config = settings or get_settings()
+
+def build_http_middleware() -> list[HttpMiddleware]:
+    """Streamable HTTP 전송 계층에 장착할 OAuth 2.1 401 디스커버리 미들웨어 목록"""
+    return [HttpMiddleware(HttpAuthFirstTouchMiddleware)]
+
+
+def build_mcp_server(settings: Settings | None = None) -> FastMCP:
+    """FastMCP 코어 서버 조립 (stdio 및 인메모리 테스트 진입점)"""
     spec_map: dict[str, PrimitiveSpec] = {}
+    config = settings or get_settings()
 
     mcp = FastMCP(
         name=config.server_name,
         version=config.server_version,
         instructions="",  # @fixme - 차후, string 채울 것
-        auth=auth_override or None,
+        auth=None,
         lifespan=build_app_lifespan(spec_map),
         mask_error_details=True,
     )
 
-    _register_oauth_metadata_route(mcp, config)
     # 수집된 권한 맵 기반으로 list_tools / list_resources / list_prompts 시야 필터링
     spec_map.update(register_primitives(mcp, [tools, resources, prompts]))
     mcp.add_middleware(
         AccessControlMiddleware(spec_map, verifier=_build_auth_provider(config))
     )
+
+    if config.mcp_transport == "http":
+        _register_custom_route(mcp, config)
+
     return mcp

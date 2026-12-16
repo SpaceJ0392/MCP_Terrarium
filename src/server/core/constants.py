@@ -46,6 +46,11 @@ GEN_TOOL_PATH: Final[Path] = Path(
     "src/server/primitives/tools/generated"
 )  # generated tool
 
+# 인가 path (HTTP 입구 게이트 + RFC 9728 메타데이터 전담)
+PUBLIC_DISCOVERY_PATHS: Final[frozenset[str]] = frozenset(
+    {"/.well-known/oauth-protected-resource", "/health"}
+)
+
 """런타임 검증용 상수 (Literal 정의에서 자동 파생 — 중복 하드코딩 없음)"""
 ALLOWED_ACTIONS: Final[frozenset[str]] = frozenset(PERMISSION_ACTIONS)
 ALLOWED_DOMAINS: Final[frozenset[str]] = frozenset(PERMISSION_DOMAINS)
