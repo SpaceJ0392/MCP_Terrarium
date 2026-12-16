@@ -8,7 +8,7 @@ from typing import Any, Final, Protocol
 from fastmcp.exceptions import McpError
 from fastmcp.prompts.base import Prompt
 from fastmcp.resources.base import Resource
-from fastmcp.server.dependencies import AccessToken, get_access_token, get_http_headers
+from fastmcp.server.dependencies import AccessToken, get_http_headers
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool
 from mcp import ListPromptsRequest, ListResourcesRequest
@@ -72,16 +72,13 @@ class AccessControlMiddleware(Middleware):
 
         # initialize를 포함한 모든 MCP 메시지를 예외 없이 인증·정규화
         try:
-            # 테스트용 auth_override 토큰이 이미 주입된 경우 우선 사용
-            verified_token = get_access_token()
 
-            if verified_token is None:
-                # 주입된 토큰이 없을 때만 Authorization 헤더에서 Bearer 토큰을 직접 검증
-                raw_headers = get_http_headers() or {}
-                headers = {k.lower(): v for k, v in raw_headers.items()}
-                verified_token = await self._verify_bearer_header(
-                    headers.get("authorization", ""), self._verifier
-                )
+            # Authorization 헤더에서 Bearer 토큰을 직접 검증
+            raw_headers = get_http_headers() or {}
+            headers = {k.lower(): v for k, v in raw_headers.items()}
+            verified_token = await self._verify_bearer_header(
+                headers.get("authorization", ""), self._verifier
+            )
 
             # JWT(기존/신규 검증), X-API-Key, 익명 경로 모두 이곳으로 합류
             access_ctx = resolve_http_access_context(

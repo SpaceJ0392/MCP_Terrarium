@@ -315,7 +315,6 @@ def test_get_access_context_api_key_and_anonymous_ip_isolation(
     )
 
     monkeypatch.setattr("server.core.context.get_settings", lambda: test_settings)
-    monkeypatch.setattr("server.core.middware.get_access_token", lambda: None)
 
     # 유효한 API Key + 테넌트 헤더 전달
     monkeypatch.setattr(
