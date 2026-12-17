@@ -12,11 +12,12 @@ from pathlib import Path
 from fastmcp import FastMCP
 
 from server.core._access_types import Permission
-from server.core.config import get_settings
+from server.core.config import Settings, get_settings
 from server.core.constants import ALLOWED_PERMISSIONS
+from server.core.container import service
 from server.core.context import AccessContext
 from server.core.decorator import PrimitiveSpec, register_modules, scope_to_rel_path
-from server.repositories.tool_repository import ToolRecord, tool_repository
+from server.repositories.tool_repository import ToolRecord, ToolRepository
 from server.services.terrarium.evolution_types import (
     PromotedToolRecord,
     TestCaseInput,
@@ -32,11 +33,16 @@ from server.services.terrarium.evolution_utils import (
 )
 
 
+@service
 class EvolutionService:
     """sanbox_dir, generated_tools_dir 기반 도구 초안 -> 검증 -> 승격 오케스트레이터"""
 
-    def __init__(self) -> None:
-        self._mcp: FastMCP | None = None
+    def __init__(
+        self, mcp: FastMCP, tool_repo: ToolRepository, settings: Settings
+    ) -> None:
+        self._mcp = mcp
+        self._tool_repo = tool_repo
+        self.__settings = settings
         self._generated_module_prefix = "server.primitives.tools.generated"
 
     def bind_server(
@@ -84,7 +90,7 @@ class EvolutionService:
             )
 
         # DB에 staged/verified 상태로 선점된 타 스코프 도구 검사 (spec_map에는 미등록 상태)
-        existing_record = await tool_repository.get_record(tool_name)
+        existing_record = await self._tool_repo.get_record(tool_name)
         if existing_record is not None and existing_record.status != "deprecated":
             if existing_record.toolset != "generated":
                 raise ToolSecurityError(
@@ -142,7 +148,7 @@ class EvolutionService:
         )
 
         # DB에 staged 상태로 등록 (tools_fts 미반영)
-        await tool_repository.upsert_record(
+        await self._tool_repo.upsert_record(
             ToolRecord(
                 name=draft.tool_name,
                 description=draft.description,
@@ -185,7 +191,7 @@ class EvolutionService:
         )
 
         # ToolRepository의 ToolStatus('staged'|'verified'|'promoted'|'deprecated')에 맞춰 동기화
-        await tool_repository.update_status(
+        await self._tool_repo.update_status(
             draft.tool_name, "verified" if report.passed else "staged"
         )
 
@@ -194,10 +200,6 @@ class EvolutionService:
     async def promote_draft(
         self, ctx: AccessContext, spec_map: dict[str, PrimitiveSpec], draft_id: str
     ) -> PromotedToolRecord:
-        if self._mcp is None:
-            raise RuntimeError(
-                "EvolutionService가 FastMCP 서버에 바인딩되지 않았습니다."
-            )
 
         draft = self.load_draft(ctx, draft_id)
         if (
@@ -231,7 +233,7 @@ class EvolutionService:
         )
 
         # 라이브 등록 성공 후 DB upsert + tools_fts 즉시 색인
-        await tool_repository.upsert_record(
+        await self._tool_repo.upsert_record(
             ToolRecord(
                 name=draft.tool_name,
                 description=draft.description,

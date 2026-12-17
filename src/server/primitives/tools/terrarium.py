@@ -1,16 +1,22 @@
 import json
-from typing import Any
+from typing import Annotated, Any
 
+from fastmcp.dependencies import Depends
 from fastmcp.server.dependencies import get_context
 from mcp.types import TextContent
 
+from server.core.container import resolve_bean
 from server.core.decorator import tool
 from server.core.lifespans import AccessDep, SpecMapDep
-from server.repositories.tool_repository import tool_repository
+from server.repositories.tool_repository import ToolRepository
+
+ToolReoDep = Annotated[ToolRepository, Depends(resolve_bean(ToolRepository))]
 
 
 @tool(toolset="terrarium")
-async def search_tools(query: str, access: AccessDep, limit: int = 5) -> str:
+async def search_tools(
+    query: str, access: AccessDep, tool_repo: ToolReoDep, limit: int = 5
+) -> str:
     """현재 스코프와 권한으로 사용할 수 있는 기존 도구를 검색합니다.
 
     Args:
@@ -19,7 +25,7 @@ async def search_tools(query: str, access: AccessDep, limit: int = 5) -> str:
     """
 
     safe_limit = max(1, min(limit, 20))
-    records = await tool_repository.search_accessible(query, access, safe_limit)
+    records = await tool_repo.search_accessible(query, access, safe_limit)
 
     if not records:
         return json.dumps(

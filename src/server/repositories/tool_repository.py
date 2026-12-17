@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from server.core.config import get_settings
+from server.core.container import repository
 from server.core.context import AccessContext
 from server.core.decorator import PrimitiveSpec
 
@@ -81,6 +81,7 @@ class ToolRecord:
         )
 
 
+@repository
 class ToolRepository:
     """SQLAlchemy 2.0 Async + SQLite FTS5 기반 3계층 스코프 도구 레지스트리"""
 
@@ -97,6 +98,12 @@ class ToolRepository:
         self._session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
             self._engine, expire_on_commit=False
         )
+
+    async def startup(self) -> None:
+        await self.init_schema()
+
+    async def shutdown(self) -> None:
+        await self.dispose()
 
     async def init_schema(self) -> None:
         """서버 기동(lifespan) 시 WAL 모드 활성화, ORM 테이블 및 FTS5 가상 테이블을 초기화합니다."""
@@ -407,4 +414,4 @@ class ToolRepository:
 
 
 # 전역 저장소 인스턴스 (경로는 core/config.py 설정과 연결)
-tool_repository: ToolRepository = ToolRepository(get_settings().tool_db_path)
+# tool_repository: ToolRepository = ToolRepository(get_settings().tool_db_path)
