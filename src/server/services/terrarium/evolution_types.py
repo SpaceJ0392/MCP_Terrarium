@@ -194,6 +194,6 @@ class PromotedToolRecord(BaseModel):
     source_hash: str
     module_hash: str
     required_permissions: tuple[Permission, ...]
-    owner_scope: str
+    owner_scope: str | None
     promoted_by: str
     prmoted_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())

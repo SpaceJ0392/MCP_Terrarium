@@ -259,7 +259,7 @@ def _iter_leaf_modules(packages: Sequence[ModuleType]) -> Iterator[ModuleType]:
                 yield importlib.import_module(module_info.name)
 
 
-def _register_modules(
+def register_modules(
     mcp: FastMCP, module: ModuleType, spec_map: dict[str, PrimitiveSpec]
 ) -> None:
     """단일 모듈 내, 선언된 프리미트브를 스캔해 FastMCP 및 spec_map에 등록"""
@@ -298,6 +298,6 @@ def register_primitives(
     spec_map: dict[str, PrimitiveSpec] = {}
 
     for module in _iter_leaf_modules(packages):
-        _register_modules(mcp, module, spec_map)
+        register_modules(mcp, module, spec_map)
 
     return spec_map
