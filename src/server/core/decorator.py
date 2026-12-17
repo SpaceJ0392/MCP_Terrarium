@@ -5,6 +5,7 @@
 import importlib
 import inspect
 import pkgutil
+import re
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import wraps
@@ -26,6 +27,12 @@ from server.core.context import get_access_context
 from server.core.exceptions import tool_boundary
 
 type AsyncFunc = Callable[..., Awaitable[Any]]
+
+# 경로 탐색 및 '.' 분리를 통한 모듈 경로 오염 방지 (':' 제외)
+_SCOPE_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+_RESERVED_SCOPE_DIRS = frozenset(
+    {SCOPE_GLOBAL_DIR, SCOPE_CLIENT_SHARED_DIR, "__init__"}
+)
 
 
 @dataclass(frozen=True)
@@ -181,6 +188,36 @@ def prompt(
         return guarded
 
     return decorator
+
+
+def _validate_scope_segment(segment: str, label: str) -> str:
+    cleaned = segment.strip()
+    if (
+        not cleaned
+        or not _SCOPE_SEGMENT_RE.match(cleaned)
+        or cleaned in _RESERVED_SCOPE_DIRS
+    ):
+        raise ValueError(f"유효하지 않은 {label} 스코프 식별자입니다: '{segment}'")
+    return cleaned
+
+
+def scope_to_rel_path(owner_scope: str | None) -> tuple[str, ...]:
+    """
+    owner_scope를 generated/ · sandbox/ 하위 디렉터리 상대 경로로 변환합니다.
+    - None                     -> ("_global",)
+    - "<client_id>"            -> ("<client_id>", "_shared")
+    - "<client_id>:<tenant_id>" -> ("<client_id>", "<tenant_id>")
+    """
+    if owner_scope is None:
+        return (SCOPE_GLOBAL_DIR,)
+
+    client_raw, sep, tenant_raw = owner_scope.partition(":")
+    client_id = _validate_scope_segment(client_raw, "client_id")
+    if not sep:
+        return (client_id, SCOPE_CLIENT_SHARED_DIR)
+
+    tenant_id = _validate_scope_segment(tenant_raw, "tenant_id")
+    return (client_id, tenant_id)
 
 
 def _infer_owner_scope(module_name: str) -> str | None:

@@ -288,11 +288,11 @@ def test_visible_and_write_scopes_hierarachy() -> None:
     """글로벌(None) -> 클라이언트(client_id) -> 테넌드(client_id:tenant_id) 스코프 계산 검증"""
     global_ctx = AccessContext(user_id="test", client_id=None, tenant_id=None)
     assert global_ctx.visible_scopes == frozenset({None})
-    assert global_ctx.default_write_scope is None
+    assert global_ctx.owner_scope is None
 
     client_ctx = AccessContext(user_id="test", client_id="test_cli", tenant_id=None)
     assert client_ctx.visible_scopes == frozenset({None, "test_cli"})
-    assert client_ctx.default_write_scope == "test_cli"
+    assert client_ctx.owner_scope == "test_cli"
 
     tenant_ctx = AccessContext(
         user_id="test", client_id="test_cli", tenant_id="test_tenant"
@@ -300,7 +300,7 @@ def test_visible_and_write_scopes_hierarachy() -> None:
     assert tenant_ctx.visible_scopes == frozenset(
         {None, "test_cli", "test_cli:test_tenant"}
     )
-    assert tenant_ctx.default_write_scope == "test_cli:test_tenant"
+    assert tenant_ctx.owner_scope == "test_cli:test_tenant"
 
 
 def test_get_access_context_api_key_and_anonymous_ip_isolation(
