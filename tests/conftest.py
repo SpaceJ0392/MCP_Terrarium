@@ -1,3 +1,4 @@
+import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -45,3 +46,39 @@ def configure_http_env(monkeypatch: pytest.MonkeyPatch) -> HttpEnvConfigurator:
         monkeypatch.setattr("server.core.context.get_http_headers", lambda: raw_headers)
 
     return _apply
+
+
+@pytest.fixture
+def test_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Settings]:
+
+    settings = Settings(
+        mcp_transport="http",
+        client_api_keys={"test-keys": "test_app"},
+        allow_anonymous_clients=True,
+        trust_proxy_headers=False,
+        anonymous_permissions=(
+            "general:read",
+            "terrarium:read",
+            "terrarium:write",
+            "terrarium:execute",
+            "generated:read",
+            "generated:execute",
+        ),
+        tool_db_path=tmp_path / "test.db",
+        sandbox_path=tmp_path / "sandbox",
+        gen_tool_path=tmp_path / "generated",
+    )
+
+    monkeypatch.setattr("server.core.lifespans.get_settings", lambda: settings)
+    monkeypatch.setattr("server.core.context.get_settings", lambda: settings)
+    monkeypatch.setattr("server.core.middware.get_settings", lambda: settings)
+
+    before_moudles = set(sys.modules)
+    try:
+        yield settings
+    finally:
+        for mod in set(sys.modules) - before_moudles:
+            if mod.startswith("server.primitives.tools.generated"):
+                sys.modules.pop(mod, None)

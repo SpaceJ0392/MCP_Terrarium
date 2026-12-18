@@ -12,7 +12,7 @@ from pathlib import Path
 from fastmcp import FastMCP
 
 from server.core._access_types import Permission
-from server.core.config import Settings, get_settings
+from server.core.config import Settings
 from server.core.constants import ALLOWED_PERMISSIONS
 from server.core.container import service
 from server.core.context import AccessContext
@@ -42,7 +42,7 @@ class EvolutionService:
     ) -> None:
         self._mcp = mcp
         self._tool_repo = tool_repo
-        self.__settings = settings
+        self._settings = settings
         self._generated_module_prefix = "server.primitives.tools.generated"
 
     def bind_server(
@@ -61,7 +61,7 @@ class EvolutionService:
             raise ValueError(f"유효하지 않은 draft_id 형식입니다: '{draft_id}'")
 
         rel_path = scope_to_rel_path(owner_scope)
-        sandbox_dir = get_settings().sandbox_path.joinpath(*rel_path)
+        sandbox_dir = self._settings.sandbox_path.joinpath(*rel_path)
         sandbox_dir.mkdir(parents=True, exist_ok=True)
         return sandbox_dir / f"{draft_id}.json"
 
@@ -219,7 +219,7 @@ class EvolutionService:
         validate_tool_ast(draft.code, draft.tool_name)
 
         rel_path = scope_to_rel_path(draft.owner_scope)
-        target_dir = ensure_package_chain(get_settings().gen_tool_path, rel_path)
+        target_dir = ensure_package_chain(self._settings.gen_tool_path, rel_path)
         module_file = target_dir / f"{draft.tool_name}.py"
 
         module_source = render_decorated_module(draft)

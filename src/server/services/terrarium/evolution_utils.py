@@ -131,17 +131,12 @@ def render_decorated_module(draft: ToolDraft) -> str:
     lines = draft.code.splitlines()  # 생성된 도구 코드 line별 split
     def_line_idx = fn_node.lineno - 1  # 함수 선언 줄 idx
 
-    perms_literal = ", ".join(repr(p) for p in draft.required_permissions)  # 권한 join
-
-    if len(draft.required_permissions) == 1:
-        perms_literal = f"{perms_literal},"
-
     decorator_block = [
         "@tool(",
-        f"      name={draft.tool_name},",
-        f"      description={draft.description},",
-        f"      permissions={perms_literal},",
-        '      toolset="generated",',
+        f"      name={draft.tool_name!r},",
+        f"      description={draft.description!r},",
+        f"      permissions={tuple(draft.required_permissions)!r},",
+        '       toolset="generated",',
         ")",
     ]
     header = [
@@ -156,7 +151,11 @@ def render_decorated_module(draft: ToolDraft) -> str:
         *decorator_block,
         *lines[def_line_idx:],
     ]
-    return "\n".join(rendered_lines).rstrip() + "\n"
+
+    source = "\n".join(rendered_lines).rstrip() + "\n"
+    # 디스크에 기록하기 전에 생성된 모듈 전체 문법 검증
+    ast.parse(source, mode="exec")
+    return source
 
 
 async def run_in_sandbox(

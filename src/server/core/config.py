@@ -2,13 +2,14 @@
 [설정] 환경 변수 및 백엔드 연동 URL 관리
 """
 
+import ipaddress
 import os
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from server.core.constants import (
@@ -68,6 +69,7 @@ class Settings(BaseSettings):
     # 익명 클라이언트 설정
     allow_anonymous_clients: bool = False  # 키 없는 접속 허용 여부
     trust_proxy_headers: bool = False
+    trust_proxy_cidrs: tuple[str, ...] = ("127.0.0.1/32", "::1/128")
     anonymous_permissions: tuple[str, ...] = Field(
         default_factory=lambda: tuple(BASE_ALLOWED_PERMISSIONS)
     )
@@ -83,6 +85,20 @@ class Settings(BaseSettings):
     @property
     def resolved_audience(self) -> str:
         return self.oauth_audience or self.mcp_public_url
+
+    @field_validator("trust_proxy_cidrs")
+    @classmethod
+    def _validate_trust_proxy_cidrs(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        for raw in value:
+            cidr = raw.strip()
+            if not cidr:
+                continue
+            # 잘못된 CIDR은 요청 처리 중이 아니라 설정 로드 시점에 즉시 실패
+            ipaddress.ip_network(cidr, strict=False)
+            cleaned.append(cidr)
+
+        return tuple(cleaned)
 
 
 @lru_cache(maxsize=1)

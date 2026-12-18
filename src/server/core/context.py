@@ -3,6 +3,7 @@
 """
 
 import hashlib
+import ipaddress
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -17,6 +18,7 @@ from fastmcp.server.dependencies import (
 
 from server.core.config import Settings, get_settings
 from server.core.constants import (
+    BASE_ALLOWED_PERMISSIONS,
     DEV_DEFAULT_CLIENT_ID,
     DEV_DEFAULT_TENANT_ID,
     DEV_DEFAULT_USER_ID,
@@ -29,6 +31,9 @@ from server.core.constants import (
 
 if TYPE_CHECKING:
     from server.core.decorator import PrimitiveSpec
+
+type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+type IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -122,7 +127,7 @@ class AccessContext:
             client_id=DEV_DEFAULT_CLIENT_ID,
             tenant_id=DEV_DEFAULT_TENANT_ID,
             user_id=DEV_DEFAULT_USER_ID,
-            permissions=frozenset({"*"}),
+            permissions=BASE_ALLOWED_PERMISSIONS,
         )
 
 
@@ -223,8 +228,16 @@ def resolve_http_access_context(
     # 키 없이 접속한 외부/공개 클라이언트: tenant_id를 None으로 잠그고 글로벌 공용 도구만 허용
     if settings.allow_anonymous_clients:
         client_ip = _extract_client_ip(
-            headers, trust_proxy=settings.trust_proxy_headers
+            headers,
+            trust_proxy=settings.trust_proxy_headers,
+            trusted_proxy_cidrs=settings.trust_proxy_cidrs,
         )
+
+        if client_ip == "unknown":
+            raise PermissionError(
+                "클라이언트 IP를 확인할 수 없어 익명 요청을 차단했습니다."
+            )
+
         return AccessContext(
             client_id=_anonymize_ip_client_id(client_ip),
             user_id="anonymous",  # 키가 없으므로 익명으로 강제
@@ -267,26 +280,77 @@ def _parse_csv_frozenset(raw: str | None) -> frozenset[str] | None:
 """IP 변환 Helper"""
 
 
+def _parse_ip(raw: str | None) -> IPAddress | None:
+    if not raw:
+        return None
+
+    try:
+        addr = ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return None
+
+    return (
+        addr.ipv4_mapped
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None
+        else addr
+    )
+
+
+def _is_trusted_proxy(ip: IPAddress, trusted_nets: tuple[IPNetwork, ...]) -> bool:
+    return any(ip.version == net.version and ip in net for net in trusted_nets)
+
+
+def _get_socket_ip() -> str | None:
+    try:
+        request = get_http_request()
+        if request and request.client and request.client.host:
+            return request.client.host.strip()
+    except RuntimeError:
+        pass
+    return None
+
+
 def _anonymize_ip_client_id(ip: str) -> str:
     """IPv4/IPv6 주소를 Windows 경로 및 Python 모듈 식별자로 안전한 client_id로 변환"""
     digest = hashlib.sha256(ip.encode("utf-8")).hexdigest()[:12]
     return f"anon_{digest}"
 
 
-def _extract_client_ip(headers: dict[str, str], *, trust_proxy: bool) -> str:
-    """리버스 프록시 헤더 또는 Starlette Request에서 클라이언트 IP 추출 (인메모리 테스트 폴백 포함)"""
-    if trust_proxy and (forwarded_for := _clean_str(headers.get("x-forwarded-for"))):
-        return forwarded_for.split(",")[0].strip()
+def _extract_client_ip(
+    headers: dict[str, str],
+    *,
+    trust_proxy: bool,
+    trusted_proxy_cidrs: tuple[str, ...] = (),
+) -> str:
+    """직결 소켓 IP 기준 추출. 신뢰 프록시 경유 시에만 프록시 헤더를 역순 해석"""
+    socket_raw = _get_socket_ip()
+    if not socket_raw:
+        return "unknown"
 
-    if (real_ip := _clean_str(headers.get("x-real-ip"))) is not None:
-        return real_ip
+    socket_ip = _parse_ip(socket_raw)
+    normalized_socket = socket_ip.compressed if socket_ip is not None else socket_raw
 
-    try:
-        request = get_http_request()
-        if request and request.client and request.client.host:
-            return request.client.host
-    except RuntimeError:
-        # 인메모리 Client(mcp) 테스트 등 활성 HTTP 요청이 없는 경우
-        pass
+    if not trust_proxy:
+        return normalized_socket
 
-    return "unknown"
+    trusted_nets = tuple(
+        ipaddress.ip_network(cidir, strict=False) for cidir in trusted_proxy_cidrs
+    )
+
+    if socket_ip is None or not _is_trusted_proxy(socket_ip, trusted_nets):
+        return normalized_socket
+
+    # 오른쪽에서 왼쪽으로 신뢰 프록시 건너 뛴 첫 유효 IP사용
+    if (forwarded_for := _clean_str(headers.get("x-forwarded-for"))) is not None:
+        for candidate in reversed(forwarded_for.split(",")):
+            if (parsed := _parse_ip(candidate)) is not None and not _is_trusted_proxy(
+                parsed, trusted_nets
+            ):
+                return parsed.compressed
+
+    # 앞단 프록시가 X-REAL_IP를 직접 덮어쓰는 경우에만 신뢰
+    real_ip = _parse_ip(_clean_str(headers.get("x-real-ip")))
+    if real_ip is not None and not _is_trusted_proxy(real_ip, trusted_nets):
+        return real_ip.compressed
+
+    return socket_ip.compressed

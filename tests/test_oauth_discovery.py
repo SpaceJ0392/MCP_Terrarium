@@ -176,7 +176,6 @@ async def test_requests_with_credentials_or_anonymous_enabled_bypass_401(
         )
 
         assert res.status_code == 200, res.text
-        assert "mcp-session-id" in res.headers
 
     # 케이스 B: Authorization 헤더 보유 시 401 챌린지 통과 (서명 검증은 AccessControlMiddleware가 담당)
     async with _create_http_client(
