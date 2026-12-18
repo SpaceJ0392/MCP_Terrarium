@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from server.core.config import Settings
 from server.core.container import repository
 from server.core.context import AccessContext
 from server.core.decorator import PrimitiveSpec
@@ -85,7 +86,8 @@ class ToolRecord:
 class ToolRepository:
     """SQLAlchemy 2.0 Async + SQLite FTS5 기반 3계층 스코프 도구 레지스트리"""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, settings: Settings) -> None:
+        db_path: Path = settings.tool_db_path
         if str(db_path) == ":memory:":
             db_url = "sqlite+aiosqlite:///:memory:"
         else:

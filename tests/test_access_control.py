@@ -1,4 +1,4 @@
-from typing import Any, Protocol
+from typing import Any
 
 import pytest
 from fastmcp import Client, FastMCP
@@ -13,17 +13,8 @@ from server.core.constants import (
 )
 from server.core.context import AccessContext, get_access_context
 from server.core.decorator import PrimitiveSpec, _infer_owner_scope  # type: ignore
-from server.core.middware import AccessControlMiddleware  # type: ignore
-
-
-class MockJWTVerifier:
-    """외부 JWKS HTTP 호출 없이 토큰 문자열에 따라 AccessToken을 반환하는 테스트용 검증기"""
-
-    def __init__(self, tokens: dict[str, AccessToken]) -> None:
-        self._tokens = tokens
-
-    async def verify_token(self, token: str) -> AccessToken | None:
-        return self._tokens.get(token)
+from server.core.middware import AccessControlMiddleware
+from tests.helper import HttpEnvConfigurator, MockJWTVerifier
 
 
 def _build_isolated_mcp(verifier: MockJWTVerifier | None = None) -> FastMCP:
@@ -82,33 +73,6 @@ def _build_isolated_mcp(verifier: MockJWTVerifier | None = None) -> FastMCP:
 
     mcp.add_middleware(AccessControlMiddleware(spec_map, verifier=verifier))
     return mcp
-
-
-class HttpEnvConfigurator(Protocol):
-    """configure_http_env 픽스처가 반환하는 설정 주입 함수 계약"""
-
-    def __call__(
-        self, *, settings: Settings, headers: dict[str, str] | None = None
-    ) -> None: ...
-
-
-@pytest.fixture
-def configure_http_env(monkeypatch: pytest.MonkeyPatch) -> HttpEnvConfigurator:
-    """테스트별로 Settings와 HTTP 요청 헤더를 주입하는 헬퍼 픽스처"""
-
-    def _apply(*, settings: Settings, headers: dict[str, str] | None = None) -> None:
-        raw_headers = headers or {}
-        monkeypatch.setattr("server.core.config.get_settings", lambda: settings)
-        monkeypatch.setattr("server.core.context.get_settings", lambda: settings)
-        monkeypatch.setattr("server.core.lifespans.get_settings", lambda: settings)
-        monkeypatch.setattr("server.core.middware.get_settings", lambda: settings)
-
-        monkeypatch.setattr(
-            "server.core.middware.get_http_headers", lambda: raw_headers
-        )
-        monkeypatch.setattr("server.core.context.get_http_headers", lambda: raw_headers)
-
-    return _apply
 
 
 async def test_jwt_bearer_auth_passes_and_filters_tools(
@@ -288,11 +252,11 @@ def test_visible_and_write_scopes_hierarachy() -> None:
     """글로벌(None) -> 클라이언트(client_id) -> 테넌드(client_id:tenant_id) 스코프 계산 검증"""
     global_ctx = AccessContext(user_id="test", client_id=None, tenant_id=None)
     assert global_ctx.visible_scopes == frozenset({None})
-    assert global_ctx.owner_scope is None
+    assert global_ctx.default_write_scope is None
 
     client_ctx = AccessContext(user_id="test", client_id="test_cli", tenant_id=None)
     assert client_ctx.visible_scopes == frozenset({None, "test_cli"})
-    assert client_ctx.owner_scope == "test_cli"
+    assert client_ctx.default_write_scope == "test_cli"
 
     tenant_ctx = AccessContext(
         user_id="test", client_id="test_cli", tenant_id="test_tenant"
@@ -300,7 +264,7 @@ def test_visible_and_write_scopes_hierarachy() -> None:
     assert tenant_ctx.visible_scopes == frozenset(
         {None, "test_cli", "test_cli:test_tenant"}
     )
-    assert tenant_ctx.owner_scope == "test_cli:test_tenant"
+    assert tenant_ctx.default_write_scope == "test_cli:test_tenant"
 
 
 def test_get_access_context_api_key_and_anonymous_ip_isolation(

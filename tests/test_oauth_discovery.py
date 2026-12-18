@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,6 +13,7 @@ from server.server import build_http_middleware, build_mcp_server
 @asynccontextmanager
 async def _create_http_client(
     monkeypatch: MonkeyPatch,
+    tmp_path: Path,
     settings: Settings,
 ) -> AsyncGenerator[httpx.AsyncClient]:
     """HttpFirstTouchMiddleware와 결합한 인메모리 HTTP 클라이언트"""
@@ -19,6 +21,9 @@ async def _create_http_client(
     monkeypatch.setattr("server.core.lifespans.get_settings", lambda: settings)
     monkeypatch.setattr("server.core.middware.get_settings", lambda: settings)
     monkeypatch.setattr("server.core.context.get_settings", lambda: settings)
+
+    test_settings = Settings(tool_db_path=tmp_path / "test_registry.db")
+    monkeypatch.setattr("server.core.lifespans.get_settings", lambda: test_settings)
 
     mcp = build_mcp_server(settings)
     app = mcp.http_app(middleware=build_http_middleware())
@@ -47,7 +52,7 @@ def _init_payload() -> dict[str, object]:
 
 
 async def test_well_known_discovery_and_health_bypass_401(
-    monkeypatch: MonkeyPatch,
+    monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """익명 비활성화 상태에서도 RFC 9728 메타데이터 2개 경로와 /health는 200 OK를 반환한다."""
     settings = Settings(
@@ -58,7 +63,7 @@ async def test_well_known_discovery_and_health_bypass_401(
     )
 
     async with _create_http_client(
-        monkeypatch=monkeypatch, settings=settings
+        monkeypatch=monkeypatch, settings=settings, tmp_path=tmp_path
     ) as client:
         for discovery_path in (
             "/.well-known/oauth-protected-resource",
@@ -80,7 +85,7 @@ async def test_well_known_discovery_and_health_bypass_401(
 
 
 async def test_unauth_mcp_request_returns_401_with_www_auth(
-    monkeypatch: MonkeyPatch,
+    monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """자격 증명 없는 /mcp 요청은 401과 RFC 9728 resource_metadata가 담긴 WWW-Authenticate를 반환한다."""
     settings = Settings(
@@ -90,7 +95,9 @@ async def test_unauth_mcp_request_returns_401_with_www_auth(
         allow_anonymous_clients=False,
     )
 
-    async with _create_http_client(monkeypatch, settings) as client:
+    async with _create_http_client(
+        monkeypatch=monkeypatch, settings=settings, tmp_path=tmp_path
+    ) as client:
         res = await client.post(
             "/mcp",
             headers={"Accept": "application/json, text/event-stream"},
@@ -120,7 +127,7 @@ async def test_unauth_mcp_request_returns_401_with_www_auth(
     ],
 )
 async def test_whitespace_only_credentials_still_trigger_401(
-    monkeypatch: MonkeyPatch, blank_headers: dict[str, str]
+    monkeypatch: MonkeyPatch, blank_headers: dict[str, str], tmp_path: Path
 ) -> None:
     """공백만 채워진 빈 인증 헤더는 자격 증명 없음으로 간주해 401 챌린지를 반환한다."""
     settings = Settings(
@@ -129,7 +136,9 @@ async def test_whitespace_only_credentials_still_trigger_401(
         allow_anonymous_clients=False,
     )
 
-    async with _create_http_client(monkeypatch, settings) as client:
+    async with _create_http_client(
+        monkeypatch=monkeypatch, settings=settings, tmp_path=tmp_path
+    ) as client:
         res = await client.post(
             "/mcp",
             headers={
@@ -143,7 +152,7 @@ async def test_whitespace_only_credentials_still_trigger_401(
 
 
 async def test_requests_with_credentials_or_anonymous_enabled_bypass_401(
-    monkeypatch: MonkeyPatch,
+    monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """API Key·Bearer 헤더가 있거나 익명 허용 시 401 챌린지를 건너뛰고 MCP 계층으로 진입한다."""
 
@@ -154,7 +163,9 @@ async def test_requests_with_credentials_or_anonymous_enabled_bypass_401(
         client_api_keys={"test-partner-valid": "partner_app"},
     )
 
-    async with _create_http_client(monkeypatch, settings_with_key) as client:
+    async with _create_http_client(
+        monkeypatch=monkeypatch, settings=settings_with_key, tmp_path=tmp_path
+    ) as client:
         res = await client.post(
             "/mcp",
             headers={
@@ -168,7 +179,9 @@ async def test_requests_with_credentials_or_anonymous_enabled_bypass_401(
         assert "mcp-session-id" in res.headers
 
     # 케이스 B: Authorization 헤더 보유 시 401 챌린지 통과 (서명 검증은 AccessControlMiddleware가 담당)
-    async with _create_http_client(monkeypatch, settings_with_key) as client:
+    async with _create_http_client(
+        monkeypatch=monkeypatch, settings=settings_with_key, tmp_path=tmp_path
+    ) as client:
         res = await client.post(
             "/mcp",
             headers={
@@ -184,7 +197,9 @@ async def test_requests_with_credentials_or_anonymous_enabled_bypass_401(
         mcp_transport="http",
         allow_anonymous_clients=True,
     )
-    async with _create_http_client(monkeypatch, settings_anonymous) as client:
+    async with _create_http_client(
+        monkeypatch=monkeypatch, settings=settings_anonymous, tmp_path=tmp_path
+    ) as client:
         res = await client.post(
             "/mcp",
             headers={"Accept": "application/json, text/event-stream"},
