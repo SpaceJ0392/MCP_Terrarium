@@ -9,6 +9,7 @@ from server.core.config import Settings
 from server.core.container import AppContainer
 from server.core.context import get_access_context
 from server.server import build_mcp_server
+from tests.helper import set_socket_ip
 
 VALID_CALC_CODE = '''
 async def calc_discount(price: float, rate: float) -> float:
@@ -59,7 +60,9 @@ async def test_evolution_full_loop_and_anonymous_ip_isolation(
     test_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """익먕 IP1이 생성.검증.승격한 도구는 즉시 검색 가능해야하며, IP2에서는 차단"""
-    _set_headers(monkeypatch, {"x-forward-for": "203.0.113.10"})
+    # IP1 (가짜 x-forwarded-for를 같이 넣어도 무시되고 소켓 IP 기준이어야 함)
+    set_socket_ip(monkeypatch, "203.0.113.10")
+    _set_headers(monkeypatch, {"x-forward-for": "1.1.1.1"})
     ip1_score = get_access_context().default_write_scope
     assert ip1_score is not None and ip1_score.startswith("anon_")
 
@@ -99,7 +102,8 @@ async def test_evolution_full_loop_and_anonymous_ip_isolation(
         assert "calc_discount" in str(found.data)
 
         # 다른 익명 IP는 검색 및 실행 불가
-        _set_headers(monkeypatch, {"x-forwarded-for": "203.0.113.20"})
+        set_socket_ip(monkeypatch, "203.0.113.20")
+        _set_headers(monkeypatch, {"x-forwarded-for": "1.1.1.1"})
         found_ip2 = await client.call_tool("search_tools", {"query": "할인"})
         assert "calc_discount" not in str(found_ip2.data)
 
@@ -115,6 +119,7 @@ async def test_ast_securoty_and_privilege_escalation_blocked(
     test_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """허용되지 않은 모듈 임포트와 미보유 권한 요구는 stage 단계에서 차단"""
+    set_socket_ip(monkeypatch, "203.0.113.30")
     _set_headers(monkeypatch, {"x-forwarded-for": "203.0.113.30"})
     mcp = build_mcp_server(test_settings)
 

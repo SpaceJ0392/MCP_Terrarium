@@ -14,7 +14,7 @@ from server.core.constants import (
 from server.core.context import AccessContext, get_access_context
 from server.core.decorator import PrimitiveSpec, _infer_owner_scope  # type: ignore
 from server.core.middware import AccessControlMiddleware
-from tests.helper import HttpEnvConfigurator, MockJWTVerifier
+from tests.helper import HttpEnvConfigurator, MockJWTVerifier, set_socket_ip
 
 
 def _build_isolated_mcp(verifier: MockJWTVerifier | None = None) -> FastMCP:
@@ -92,7 +92,11 @@ async def test_jwt_bearer_auth_passes_and_filters_tools(
 
     verifier = MockJWTVerifier({"valid-jwt": valid_token})
     settings = Settings(mcp_transport="http", oauth_issuer="https://auth.example.com")
-    configure_http_env(settings=settings, headers={"Authorization": "Bearer valid-jwt"})
+    configure_http_env(
+        settings=settings,
+        headers={"Authorization": "Bearer valid-jwt"},
+        socket_ip="203.0.113.55",
+    )
 
     mcp = _build_isolated_mcp(verifier=verifier)
     async with Client(mcp) as client:
@@ -122,7 +126,9 @@ async def test_invalid_jwt_bearer_token_is_blocked(
         allow_anonymous_clients=True,
     )
     configure_http_env(
-        settings=settings, headers={"Authorization": "Bearer invalid-jwt"}
+        settings=settings,
+        headers={"Authorization": "Bearer invalid-jwt"},
+        socket_ip="203.0.113.55",
     )
 
     mcp = _build_isolated_mcp(verifier=verifier)
@@ -152,6 +158,7 @@ async def test_api_key_auth_applies_delegation_and_permission_cap(
             # terrarium:delete 권한 상승 시도 -> 교집합 제한으로 무시되어야 함
             "X-Permissions": "general:read,terrarium:delete",
         },
+        socket_ip="203.0.113.55",
     )
 
     mcp = _build_isolated_mcp(verifier=None)
@@ -189,6 +196,7 @@ async def test_anonymous_request(configure_http_env: HttpEnvConfigurator) -> Non
             "X-Forwarded-For": "203.0.113.55, 10.0.0.1",
             "X-User-ID": "spoofed_admin",  # 익명 요청에서 무시되어야 함
         },
+        socket_ip="203.0.113.55",
     )
 
     mcp = _build_isolated_mcp(verifier=None)
@@ -214,7 +222,7 @@ async def test_anonymous_request_blocked_when_disabled(
         mcp_transport="http",
         allow_anonymous_clients=False,
     )
-    configure_http_env(settings=settings, headers={})
+    configure_http_env(settings=settings, headers={}, socket_ip="203.0.113.55")
 
     mcp = _build_isolated_mcp(verifier=None)
     with pytest.raises(McpError):
@@ -232,8 +240,8 @@ async def test_stdio_transport_binds_dev_default_context(
     mcp = _build_isolated_mcp(verifier=None)
     async with Client(mcp) as client:
         tools = await client.list_tools()
-        # Global 도구(getself, delete)는 모두 노출되고, 타 클라이언트 전용 도구는 비노출
-        assert {t.name for t in tools} == {"getself", "delete"}
+        # Global 도구(getself)는 모두 노출되고, 타 클라이언트 전용 도구는 비노출
+        assert {t.name for t in tools} == {"getself"}
 
         res = await client.call_tool("getself", {})
         assert res.data["user_id"] == DEV_DEFAULT_USER_ID
@@ -290,6 +298,7 @@ def test_get_access_context_api_key_and_anonymous_ip_isolation(
             "x-toolsets": "terrarium,generated",
         },
     )
+    set_socket_ip(monkeypatch, ip="203.0.113.55")
     trusted = get_access_context()
     assert trusted.client_id == "test_cli"
     assert trusted.tenant_id == "test_tenant"
@@ -301,7 +310,7 @@ def test_get_access_context_api_key_and_anonymous_ip_isolation(
         "server.core.context.get_http_headers",
         lambda: {"x-tenant-id": "test_tanent", "x-forwarded-for": "1.2.3.4"},
     )
-
+    set_socket_ip(monkeypatch, ip="203.0.113.55")
     anon = get_access_context()
     assert anon.client_id is not None and anon.client_id.startswith("anon_")
     assert anon.tenant_id is None

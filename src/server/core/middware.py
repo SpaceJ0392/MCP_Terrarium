@@ -29,7 +29,7 @@ from server.core.lifespans import get_access_context
 # mcp SDK의 initialize 버전 프로브가 인증 에러를 프로토콜 버전 에러로 덮어쓰지 않도록
 # 세션 생명주기 메시지 3종만 통과시키고, 나머지 모든 RPC 메서드는 전수 차단(Fail-Closed)
 _HANDSHAKE_METHODS: Final[frozenset[str]] = frozenset(
-    {"initialize", "notifications/initialized", "ping"}
+    {"initialize", "notifications/initialized", "ping", "server/discover"}
 )
 # HTTP 입구 게이트를 인증 없이 통과시키는 공개 경로 (RFC 9728 메타데이터 + 헬스체크)
 _PUBLIC_HTTP_PATHS: Final[frozenset[str]] = frozenset(
