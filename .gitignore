@@ -17,6 +17,7 @@ wheels/
 
 # generated 생성된 도구 파일
 src/server/primitives/tools/generated
+!src/server/primitives/tools/generated/_global
 sandbox/*
 
 # sql file (-wal 임시 파일 포함)
