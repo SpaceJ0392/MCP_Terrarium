@@ -16,7 +16,8 @@ wheels/
 !.env.example 
 
 # generated 생성된 도구 파일
-generated/*
+src/server/primitives/tools/generated
+sandbox/*
 
 # sql file (-wal 임시 파일 포함)
 data/*.db

@@ -194,3 +194,16 @@ async def promote_tool(
         "required_permissions": record.required_permissions,
         "promoted_at": record.prmoted_at,
     }
+
+
+@tool(permissions=("terrarium:read",), toolset="terrarium")
+async def get_tool_source(
+    tool_name: str, access: AccessDep, service: EvoServiceDep
+) -> dict[str, Any]:
+    """기존 Generated 도구의 원본 코드와 메타데이터를 조회합니다.
+
+    Args:
+        tool_name (str): 탐색한 도구의 이름
+    """
+
+    return await service.get_tool_source(ctx=access, tool_name=tool_name)

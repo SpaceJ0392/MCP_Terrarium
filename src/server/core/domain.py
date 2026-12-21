@@ -18,6 +18,6 @@ TOOLSET_DOMAINS: Final[tuple[str, ...]] = ("default", "generated", "terrarium")
 """기본적으로 허용 및 외부 OAuth 2.1 광고 대상 (도메인별 허용 액션 단일)"""
 BASE_DOMAIN_ACTIONS: Final[dict[str, tuple[str, ...]]] = {
     "general": ("read",),
-    "terrarium": ("read", "write"),
+    "terrarium": ("read", "write", "execute"),
     "generated": ("read", "execute"),
 }

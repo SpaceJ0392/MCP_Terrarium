@@ -8,6 +8,7 @@ import re
 import sys
 import uuid
 from pathlib import Path
+from typing import Any
 
 from fastmcp import FastMCP
 
@@ -29,6 +30,7 @@ from server.services.terrarium.evolution_utils import (
     ensure_package_chain,
     render_decorated_module,
     run_in_sandbox,
+    strip_generated_wrapper,
     validate_tool_ast,
 )
 
@@ -70,7 +72,7 @@ class EvolutionService:
         tool_name: str,
         owner_scope: str | None,
         spec_map: dict[str, PrimitiveSpec],
-    ) -> None:
+    ) -> ToolRecord | None:
         """도구 함수 명 충돌 확인"""
 
         # 런타임 등록된 코어·타 스코프 도구 검사
@@ -101,6 +103,8 @@ class EvolutionService:
                     f"도구 이름 '{tool_name}'의 사용 권한이 없습니다."
                 )
 
+        return existing_record
+
     def _validate_permissions(
         self, ctx: AccessContext, required_permissions: tuple[Permission, ...]
     ) -> None:
@@ -126,7 +130,9 @@ class EvolutionService:
     ) -> ToolDraft:
         """생성된 코드 형식 검증 및 파일 생성. ToolDraft 형식으로 매핑"""
         owner_scope = ctx.default_write_scope
-        await self._check_name_collision(tool_name, owner_scope, spec_map)
+        existing_record = await self._check_name_collision(
+            tool_name, owner_scope, spec_map
+        )
         self._validate_permissions(ctx, required_permissions)
         validate_tool_ast(code, tool_name)
 
@@ -147,18 +153,26 @@ class EvolutionService:
             draft.model_dump_json(indent=2), encoding="utf-8"
         )
 
-        # DB에 staged 상태로 등록 (tools_fts 미반영)
-        await self._tool_repo.upsert_record(
-            ToolRecord(
-                name=draft.tool_name,
-                description=draft.description,
-                toolset="generated",
-                permissions=draft.required_permissions,
-                owner_scope=draft.owner_scope,
-                module_path=f"sandbox/{'/'.join(rel_path)}/{draft.draft_id}.json",
-                status="staged",
-            )
+        is_live_update = (
+            existing_record is not None
+            and existing_record.status == "promoted"
+            and existing_record.owner_scope == owner_scope
         )
+
+        # DB에 staged 상태로 등록 (tools_fts 미반영)
+        # 단, 이미 운영중인 도구는 재승격 전까지 기존 상태 유지
+        if not is_live_update:
+            await self._tool_repo.upsert_record(
+                ToolRecord(
+                    name=draft.tool_name,
+                    description=draft.description,
+                    toolset="generated",
+                    permissions=draft.required_permissions,
+                    owner_scope=draft.owner_scope,
+                    module_path=f"sandbox/{'/'.join(rel_path)}/{draft.draft_id}.json",
+                    status="staged",
+                )
+            )
 
         return draft
 
@@ -190,10 +204,19 @@ class EvolutionService:
             draft.model_dump_json(indent=2), encoding="utf-8"
         )
 
-        # ToolRepository의 ToolStatus('staged'|'verified'|'promoted'|'deprecated')에 맞춰 동기화
-        await self._tool_repo.update_status(
-            draft.tool_name, "verified" if report.passed else "staged"
+        # verify_draft() 내부: DB 상태 동기화 전 동일 가드 적용
+        existing_record = await self._tool_repo.get_record(draft.tool_name)
+        is_live_update = (
+            existing_record is not None
+            and existing_record.status == "promoted"
+            and existing_record.owner_scope == draft.owner_scope
         )
+
+        # ToolRepository의 ToolStatus('staged'|'verified'|'promoted'|'deprecated')에 맞춰 동기화
+        if not is_live_update:
+            await self._tool_repo.update_status(
+                draft.tool_name, "verified" if report.passed else "staged"
+            )
 
         return draft
 
@@ -223,14 +246,47 @@ class EvolutionService:
         module_file = target_dir / f"{draft.tool_name}.py"
 
         module_source = render_decorated_module(draft)
-        module_file.write_text(module_source, encoding="utf-8")
 
         module_name = ".".join(
             (self._generated_module_prefix, *rel_path, draft.tool_name)
         )
-        self._load_and_register_module(
-            module_name, module_file, draft.tool_name, spec_map
+
+        # 이전 버전이 존재할 경우, 이전 버전 백업
+        spec_key = f"tool:{draft.tool_name}"
+
+        prev_source = (
+            module_file.read_text(encoding="utf-8") if module_file.exists() else None
         )
+        prev_module = sys.modules.get(module_name)
+        prev_spec = spec_map.get(spec_key)
+
+        # 같은 초 내 연속 승격 시 이전 바이트 코드 캐시를 읽지 않게 캐시 무효화
+        importlib.invalidate_caches()
+        module_file.write_text(module_source, encoding="utf-8")
+
+        try:
+            self._load_and_register_module(
+                module_name, module_file, draft.tool_name, spec_map
+            )
+        except Exception:
+            # 디스크 파일 원복
+            if prev_source is None:
+                module_file.unlink(missing_ok=True)
+            else:
+                module_file.write_text(prev_source, encoding="utf-8")
+
+            # sys.modules 원복
+            if prev_module is None:
+                sys.modules.pop(module_name, None)
+            else:
+                sys.modules[module_name] = prev_module
+
+            # spec_map 원복
+            if prev_spec is None:
+                spec_map.pop(spec_key, None)
+            else:
+                spec_map[spec_key] = prev_spec
+            raise
 
         # 라이브 등록 성공 후 DB upsert + tools_fts 즉시 색인
         await self._tool_repo.upsert_record(
@@ -288,3 +344,43 @@ class EvolutionService:
             raise ToolSecurityError(
                 f"승격 모듈 '{module_name}'에서 도구 '{expected_tool_name}'을(를) 등록하지 못했습니다."
             )
+
+    async def get_tool_source(
+        self, ctx: AccessContext, tool_name: str
+    ) -> dict[str, Any]:
+        """수정 전 현재 스코프 소유 generated 도구의 원본 코드 및 메타데이터 조회"""
+        record = await self._tool_repo.get_record(tool_name)
+        if record is None or record.status == "deprecated":
+            raise ValueError(f"도구 '{tool_name}'을(를) 찾을 수 없습니다.")
+
+        # 보안 경계: 코어 서버 도구 소스 노출 차단
+        if record.toolset != "generated":
+            raise ToolSecurityError(
+                f"코어 도구 '{tool_name}'의 소스는 조회/수정할 수 없습니다."
+            )
+
+        # 보안 경계: 타 소유 스코프 도구 조회 차단 (수정 목적으로 동일 owner_scope로 제한)
+        if record.owner_scope != ctx.default_write_scope:
+            raise PermissionError(
+                f"'{tool_name}'은(는) 현재 소유 스코프의 도구가 아니므로 조회/수정할 수 없습니다."
+            )
+
+        if record.status != "promoted":
+            raise ToolSecurityError(
+                f"'{tool_name}'은(는) 아직 승격 전 상태({record.status})입니다."
+            )
+
+        rel_paths = scope_to_rel_path(record.owner_scope)
+        gen_root = self._settings.gen_tool_path.resolve()
+        module_file = ((gen_root.joinpath(*rel_paths)) / f"{record.name}.py").resolve()
+        if not module_file.is_relative_to(gen_root) or not module_file.is_file():
+            raise FileNotFoundError(f"도구 모듈 파일을 찾을 수 없습니다. '{tool_name}'")
+
+        raw_source = module_file.read_text(encoding="utf-8")
+        return {
+            "tool_name": record.name,
+            "description": record.description,
+            "required_permissions": list(record.permissions),
+            "owner_scope": record.owner_scope,
+            "code": strip_generated_wrapper(raw_source, record.name),
+        }

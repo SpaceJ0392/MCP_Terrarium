@@ -41,7 +41,7 @@ HEADER_AUTHORIZATION: Final[str] = "Authorization"
 # path
 GEN_TYPE_PATH: Final[Path] = Path("src/server/core")
 TOOL_REGISTRY_DB_PATH: Final[Path] = Path("data/tool_registry.db")  # Sqlite3
-SANDBOX_PATH: Final[Path] = Path("sandoox")  # Sandbox
+SANDBOX_PATH: Final[Path] = Path("sandbox")  # Sandbox
 GEN_TOOL_PATH: Final[Path] = Path(
     "src/server/primitives/tools/generated"
 )  # generated tool

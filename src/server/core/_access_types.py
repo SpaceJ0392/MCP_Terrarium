@@ -20,6 +20,7 @@ type BasePermission = Literal[
   "general:read",
   "terrarium:read",
   "terrarium:write",
+  "terrarium:execute",
   "generated:read",
   "generated:execute",
 ]

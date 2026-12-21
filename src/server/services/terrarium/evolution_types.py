@@ -30,6 +30,7 @@ ALLOWED_IMPORTS: Final[frozenset[str]] = frozenset(
         "typing",
         "urllib.parse",
         "uuid",
+        "server.services",
     }
 )
 
