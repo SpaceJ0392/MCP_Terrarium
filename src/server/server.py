@@ -59,7 +59,7 @@ def _register_custom_route(mcp: FastMCP, config: Settings) -> None:
         return JSONResponse({"status": "ok"})
 
 
-def build_http_middleware() -> list[HttpMiddleware]:
+def _build_http_middleware() -> list[HttpMiddleware]:
     """Streamable HTTP 전송 계층에 장착할 OAuth 2.1 401 디스커버리 미들웨어 목록"""
     return [HttpMiddleware(HttpAuthFirstTouchMiddleware)]
 
@@ -88,3 +88,30 @@ def build_mcp_server(settings: Settings | None = None) -> FastMCP:
         _register_custom_route(mcp, config)
 
     return mcp
+
+
+def run_mcp_server(settings: Settings | None = None) -> None:
+    settings = settings or get_settings()
+    mcp = build_mcp_server()
+
+    if settings.mcp_transport == "http":
+        logger.info(
+            "Starting %s via Streamable HTTP (http://%s:%d/mcp) | env: %s",
+            settings.server_name,
+            settings.mcp_host,
+            settings.mcp_port,
+            settings.app_env,
+        )
+        mcp.run(
+            transport=settings.mcp_transport,
+            host=settings.mcp_host,
+            port=settings.mcp_port,
+            middleware=_build_http_middleware(),
+        )
+    else:
+        logger.info(
+            "Starting %s via stdio | env: %s",
+            settings.server_name,
+            settings.app_env,
+        )
+        mcp.run(transport=settings.mcp_transport)

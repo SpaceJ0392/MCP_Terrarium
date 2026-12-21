@@ -152,7 +152,7 @@ def get_access_context() -> AccessContext:
         return cached
 
     settings = get_settings()
-    if settings.mcp_transport == "stdio":
+    if settings.mcp_transport == "stdio" and settings.app_env in ["dev", "test"]:
         return AccessContext.dev_default()
 
     return resolve_http_access_context(settings, verified_token=None)

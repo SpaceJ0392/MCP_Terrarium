@@ -7,7 +7,7 @@ import pytest
 from pytest import MonkeyPatch
 
 from server.core.config import Settings
-from server.server import build_http_middleware, build_mcp_server
+from server.server import _build_http_middleware, build_mcp_server
 
 
 @asynccontextmanager
@@ -26,7 +26,7 @@ async def _create_http_client(
     monkeypatch.setattr("server.core.lifespans.get_settings", lambda: test_settings)
 
     mcp = build_mcp_server(settings)
-    app = mcp.http_app(middleware=build_http_middleware())
+    app = mcp.http_app(middleware=_build_http_middleware())
 
     # Streamable HTTP 세션 매니저 초기화 및 종료를 위해 lifespan 컨텍스트 함께 실행
     async with (

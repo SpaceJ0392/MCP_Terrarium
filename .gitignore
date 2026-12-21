@@ -15,6 +15,9 @@ wheels/
 # 샘플 템플릿 추적 허용
 !.env.example 
 
+# generated 생성된 도구 파일
+generated/*
+
 # sql file (-wal 임시 파일 포함)
 data/*.db
 data/*.db-wal
