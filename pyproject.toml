@@ -1,5 +1,5 @@
 [project]
-name = "server"
+name = "mcp-terrarium"
 version = "0.1.0"
 description = "Terrarium MCP 서버"
 readme = "README.md"
@@ -16,13 +16,16 @@ dependencies = [
     "tzdata>=2026.6",
 ]
 
+[tool.uv.build-backend]
+module-name = "server"
+
 [project.scripts]
-server = "server.main:main"
+mcp_terrarium = "server.main:main"
 gen_access = "server.scripts.gen_access_types:main"
 
 [tool.poe.tasks.dev]
 help = "개발 환경(.env.dev)으로 서버 실행"
-cmd = "uv run server"
+cmd = "uv run mcp_terrarium"
 env = { APP_ENV = "dev" }
 
 [tool.poe.tasks.prod]
