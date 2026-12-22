@@ -201,8 +201,10 @@ def resolve_http_access_context(
 
     # MCP 서버 자체 발급 API Key(X-API-Key)로 인증된 멀티테넌트 클라이언트 앱인 경우
     api_key = _clean_str(headers.get(HEADER_API_KEY))
-    if api_key and api_key in settings.client_api_keys:
-        bound_client_id = settings.client_api_keys[api_key]
+    if api_key is not None:
+        bound_client_id = settings.client_api_keys.get(api_key)
+        if bound_client_id is None:
+            raise PermissionError("유효하지 않은 API Key 입니다.")
 
         # 자체 앱이 X-User-ID를 넘기면 사용, 서버 간(M2M) 백그라운드 호출이면 client 기반 식별자 부여
         delegated_user = (

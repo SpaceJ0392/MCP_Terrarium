@@ -125,10 +125,11 @@ class AccessControlMiddleware(Middleware):
                 if should_audit:
                     elapsed_ms = (time.perf_counter() - started) * 1000
                     logger.info(
-                        "method=%s target=%s client=%s user=%s status=ok duration_ms=%.2f",
+                        "method=%s target=%s client=%s tenant=%s user=%s status=ok duration_ms=%.2f",
                         context.method,
                         target,
                         access_ctx.client_id,
+                        access_ctx.tenant_id,
                         access_ctx.user_id,
                         elapsed_ms,
                     )
