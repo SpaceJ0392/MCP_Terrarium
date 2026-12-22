@@ -152,7 +152,9 @@ def get_access_context() -> AccessContext:
         return cached
 
     settings = get_settings()
-    if settings.mcp_transport == "stdio" and settings.app_env in ["dev", "test"]:
+    if settings.mcp_transport == "stdio":
+        if settings.app_env in ["dev", "test"]:
+            raise PermissionError("stdio는 dev/test 환경에서만 사용 가능합니다.")
         return AccessContext.dev_default()
 
     return resolve_http_access_context(settings, verified_token=None)

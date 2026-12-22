@@ -66,7 +66,9 @@ class AccessControlMiddleware(Middleware):
 
         settings = get_settings()
 
-        if settings.mcp_transport == "stdio" and settings.app_env in ["dev", "test"]:
+        if settings.mcp_transport == "stdio":
+            if settings.app_env not in ["dev", "test"]:
+                raise PermissionError("stdio 전송은 dev/test 환경만 가능합니다.")
             with bind_access_context(AccessContext.dev_default()):
                 return await call_next(context)
 
