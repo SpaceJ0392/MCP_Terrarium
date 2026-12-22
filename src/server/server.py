@@ -11,7 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from server.core.config import Settings, get_settings
-from server.core.constants import OAUTH_ADVERISED_SCOPES
+from server.core.constants import DEV_STDIO_ENVS, OAUTH_ADVERISED_SCOPES
 from server.core.decorator import PrimitiveSpec, register_primitives
 from server.core.lifespans import build_app_lifespan
 from server.core.middware import AccessControlMiddleware, HttpAuthFirstTouchMiddleware
@@ -109,7 +109,7 @@ def run_mcp_server(settings: Settings | None = None) -> None:
             middleware=_build_http_middleware(),
         )
     else:
-        if settings.app_env not in ["dev", "test"]:
+        if settings.app_env not in DEV_STDIO_ENVS:
             raise RuntimeError(
                 f"stdio 전송은 dev/test 환경에서만 허용하니다 (APP_ENV={settings.app_env})"
             )

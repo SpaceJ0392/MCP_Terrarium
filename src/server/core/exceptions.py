@@ -3,7 +3,6 @@
 """
 
 import logging
-import time
 from collections.abc import Awaitable, Callable
 from functools import wraps
 
@@ -23,30 +22,12 @@ def tool_boundary[**P, R](
 
     @wraps(func)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | str:
-        start = time.perf_counter()
-        tool_name = func.__name__
-
         try:
-            result = await func(*args, **kwargs)
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.info("tool=%s status=ok duration_ms=%.2f", tool_name, elapsed_ms)
-            return result
+            return await func(*args, **kwargs)
         except (ValueError, KeyError, PermissionError, DomainPolicyError) as exc:
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.warning(
-                "primitive=%s status=rejected duration_ms=%.2f error=%s",
-                func.__name__,
-                elapsed_ms,
-                exc,
-            )
             raise ToolError(f"[입력/정책 오류] {exc}") from exc
         except Exception as exc:
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.exception(
-                "tool=%s status=unhandled_error duration_ms=%.2f",
-                tool_name,
-                elapsed_ms,
-            )
+            logger.exception("tool=%s status=unhandled_error", func.__name__)
             raise ToolError(
                 "[시스템 오류] 도구 실행 중 내부 오류가 발생했습니다. 잠시후 다시 시도해주세요."
             ) from exc

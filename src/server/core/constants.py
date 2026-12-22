@@ -80,3 +80,4 @@ PERMISSION_PATTERN: Final[re.Pattern[str]] = re.compile(
 # Extra metadata
 SPEC_ATTR = "__mcp_primitive_spec"  # 메타데이터 key 명
 ROOT_TARGET_FILE: Final[str] = "pyproject.toml"  # 루트 디렉터리 탐색을 위한 Target 파일
+DEV_STDIO_ENVS: Final[frozenset[str]] = frozenset({"dev", "test"})

@@ -10,7 +10,7 @@ def setup_logging(lev: str = "INFO") -> None:
     handler = logging.StreamHandler(sys.stderr)
     formatter = logging.Formatter(
         fmt="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
-        datefmt="%y-%m-%d %H:%M:%S",
+        datefmt="%Y-%m-%d %H:%M:%S",
     )
 
     handler.setFormatter(formatter)

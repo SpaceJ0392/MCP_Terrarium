@@ -2,10 +2,12 @@
 [미들웨어] - MCP 미들웨어 : MCP 프로토콜 내부 보안 (토큰 검증 및 AccessContext 바인딩, list_* 시야 필터링, 실행 권한 검증)
 """
 
+import logging
+import time
 from collections.abc import Sequence
 from typing import Any, Final, Protocol
 
-from fastmcp.exceptions import McpError
+from fastmcp.exceptions import McpError, ToolError
 from fastmcp.prompts.base import Prompt
 from fastmcp.resources.base import Resource
 from fastmcp.server.dependencies import AccessToken, get_http_headers
@@ -17,14 +19,17 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from server.core.config import get_settings
-from server.core.constants import HEADER_API_KEY
+from server.core.constants import DEV_STDIO_ENVS, HEADER_API_KEY
 from server.core.context import (
     AccessContext,
     bind_access_context,
     resolve_http_access_context,
 )
 from server.core.decorator import PrimitiveSpec
+from server.core.exceptions import DomainPolicyError
 from server.core.lifespans import get_access_context
+
+logger = logging.getLogger("mcp_terrarium.log")
 
 # mcp SDK의 initialize 버전 프로브가 인증 에러를 프로토콜 버전 에러로 덮어쓰지 않도록
 # 세션 생명주기 메시지 3종만 통과시키고, 나머지 모든 RPC 메서드는 전수 차단(Fail-Closed)
@@ -39,6 +44,20 @@ _PUBLIC_HTTP_PATHS: Final[frozenset[str]] = frozenset(
         "/health",
     }
 )
+
+# 로그를 기록한 API 호출 경로
+_AUDITED_METHODS: Final[frozenset[str]] = frozenset(
+    {"tools/call", "resources/read", "prompts/get"}
+)
+
+
+def _extract_target(message: Any) -> str:
+    """MCP 요청 객체에서 도구명(name) 또는 리소스 URI 추출"""
+    if (name := getattr(message, "name", None)) is not None:
+        return str(name)
+    if (uri := getattr(message, "uri", None)) is not None:
+        return str(uri)
+    return "-"
 
 
 class VerifierProtocol(Protocol):
@@ -65,15 +84,17 @@ class AccessControlMiddleware(Middleware):
             return await call_next(context)
 
         settings = get_settings()
+        started = time.perf_counter()
+        target = _extract_target(context.message)
+        should_audit = context.method in _AUDITED_METHODS
 
-        if settings.mcp_transport == "stdio":
-            if settings.app_env not in ["dev", "test"]:
-                raise PermissionError("stdio 전송은 dev/test 환경만 가능합니다.")
-            with bind_access_context(AccessContext.dev_default()):
-                return await call_next(context)
-
-        # initialize를 포함한 모든 MCP 메시지를 예외 없이 인증·정규화
+        # initialize를 포함한 모든 MCP 메시지를 예외 없이 인증·정규화 - 인증 정규화 (stdio + dev/test vs HTTP)
         try:
+            if settings.mcp_transport == "stdio":
+                if settings.app_env not in DEV_STDIO_ENVS:
+                    raise PermissionError("stdio 전송은 dev/test 환경만 가능합니다.")
+                with bind_access_context(AccessContext.dev_default()):
+                    return await call_next(context)
 
             # Authorization 헤더에서 Bearer 토큰을 직접 검증
             raw_headers = get_http_headers() or {}
@@ -87,11 +108,61 @@ class AccessControlMiddleware(Middleware):
                 settings, verified_token=verified_token
             )
         except PermissionError as exc:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            logger.warning(
+                "method=%s target=%s status=permission_rejected duration_ms=%.2f error=%s",
+                context.method,
+                target,
+                elapsed_ms,
+                exc,
+            )
             # FastMCP/mcp SDK의 "Internal server error" 마스킹을 우회해 의도된 거부 사유를 전달
             raise McpError(code=INVALID_REQUEST, message=str(exc)) from exc
 
+        # 바인딩 + 단일 감사 로그 (tools/call, resources/call, prompts/get 공통)
         with bind_access_context(access_ctx):
-            return await call_next(context)
+            try:
+                if should_audit:
+                    elapsed_ms = (time.perf_counter() - started) * 1000
+                    logger.info(
+                        "method=%s target=%s client=%s user=%s status=ok duration_ms=%.2f",
+                        context.method,
+                        target,
+                        access_ctx.client_id,
+                        access_ctx.user_id,
+                        elapsed_ms,
+                    )
+                return await call_next(context)
+            except (
+                McpError,
+                ToolError,
+                PermissionError,
+                ValueError,
+                DomainPolicyError,
+            ) as exc:
+                if should_audit:
+                    elapsed_ms = (time.perf_counter() - started) * 1000
+                    logger.warning(
+                        "method=%s target=%s client=%s user=%s status=rejected duration_ms=%.2f error=%s",
+                        context.method,
+                        target,
+                        access_ctx.client_id,
+                        access_ctx.user_id,
+                        elapsed_ms,
+                        exc,
+                    )
+                raise
+            except Exception:
+                elapsed_ms = (time.perf_counter() - started) * 1000
+                logger.exception(
+                    "method=%s target=%s client=%s user=%s status=unhandled_error duration_ms=%.2f",
+                    context.method,
+                    target,
+                    access_ctx.client_id,
+                    access_ctx.user_id,
+                    elapsed_ms,
+                )
+                raise
 
     async def _verify_bearer_header(
         self, auth_header: str, verifier: VerifierProtocol | None

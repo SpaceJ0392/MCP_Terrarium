@@ -22,6 +22,7 @@ from server.core.constants import (
     DEV_DEFAULT_CLIENT_ID,
     DEV_DEFAULT_TENANT_ID,
     DEV_DEFAULT_USER_ID,
+    DEV_STDIO_ENVS,
     HEADER_API_KEY,
     HEADER_PERMISSIONS,
     HEADER_TENANT_ID,
@@ -153,7 +154,7 @@ def get_access_context() -> AccessContext:
 
     settings = get_settings()
     if settings.mcp_transport == "stdio":
-        if settings.app_env in ["dev", "test"]:
+        if settings.app_env in DEV_STDIO_ENVS:
             raise PermissionError("stdio는 dev/test 환경에서만 사용 가능합니다.")
         return AccessContext.dev_default()
 
