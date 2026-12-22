@@ -109,6 +109,11 @@ def run_mcp_server(settings: Settings | None = None) -> None:
             middleware=_build_http_middleware(),
         )
     else:
+        if settings.app_env not in ["dev", "test"]:
+            raise RuntimeError(
+                f"stdio 전송은 dev/test 환경에서만 허용하니다 (APP_ENV={settings.app_env})"
+            )
+
         logger.info(
             "Starting %s via stdio | env: %s",
             settings.server_name,

@@ -103,7 +103,7 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    env = os.getenv("APP_ENV", "dev").lower()
+    env = os.getenv("APP_ENV", "prod").lower()
 
     class RuntimeSettings(Settings):
         model_config = SettingsConfigDict(
